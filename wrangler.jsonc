@@ -19,11 +19,14 @@
       // All app data, in the SQLite database built into this Durable Object (src/store.js).
       { "name": "STORE", "class_name": "Store" },
       // Flood guard for every /api/ request, per address (src/limiter.js).
-      { "name": "LIMITER", "class_name": "Limiter" }
+      { "name": "LIMITER", "class_name": "Limiter" },
+      // PIN hashing with scrypt, which needs more CPU than a free-plan Worker request gets (src/hasher.js).
+      { "name": "HASHER", "class_name": "Hasher" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["Store", "Limiter"] }
+    { "tag": "v1", "new_sqlite_classes": ["Store", "Limiter"] },
+    { "tag": "v2", "new_sqlite_classes": ["Hasher"] }
   ],
   "vars": {
     "APP_ORIGIN": "https://kaam-card.rutvi-rupani-2024.workers.dev"

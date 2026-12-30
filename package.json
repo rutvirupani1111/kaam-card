@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "npx wrangler@4.20.0 dev",
-    "deploy": "npx wrangler@4.20.0 deploy"
+    "deploy": "npx wrangler@4.20.0 deploy",
+    "check": "node scripts/check-strings.mjs"
   }
 }

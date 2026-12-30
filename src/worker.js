@@ -1,9 +1,11 @@
 // Kaam Card API on Cloudflare Workers (free plan). Static pages come from public/; only /api/* runs this file.
 export { Store } from './store.js';
 export { Limiter } from './limiter.js';
+export { Hasher } from './hasher.js';
 
 // The main module may export only handlers and Durable Object classes, so this stays unexported.
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '1.0.0';
+const MAX_BODY = 256 * 1024;
 
 const API_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
@@ -92,11 +94,85 @@ async function flood(request, env) {
 
 async function health(request, env) {
   const s = await store(env).health();
-  return json({ ok: true, version: APP_VERSION, schema: s.schema });
+  return json({ ok: true, version: APP_VERSION, schema: s.schema, databaseSize: s.bytes });
+}
+
+async function readBody(request) {
+  const len = Number(request.headers.get('content-length') || 0);
+  if (len > MAX_BODY) throw new ApiError(413, 'too_big', 'This is too big to send.');
+  const text = await request.text();
+  if (text.length > MAX_BODY) throw new ApiError(413, 'too_big', 'This is too big to send.');
+  if (!text) return {};
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch {
+    throw new ApiError(400, 'invalid', 'Bad request.');
+  }
+}
+
+function bearer(request) {
+  const h = request.headers.get('authorization') || '';
+  const m = h.match(/^Bearer ([A-Za-z0-9_-]{20,100})$/);
+  return m ? m[1] : null;
+}
+
+// Every route is one Store call. The Store checks the token, the limits and the input.
+function toStore(name) {
+  return async (request, env) => {
+    const body = request.method === 'GET' ? {} : await readBody(request);
+    const url = new URL(request.url);
+    const res = await store(env).api(name, {
+      body, token: bearer(request), ip: ipPrefix(request.headers.get('cf-connecting-ip') || '0.0.0.0'),
+      ua: request.headers.get('user-agent') || '', origin: env.APP_ORIGIN, query: Object.fromEntries(url.searchParams),
+    });
+    if (res.error) {
+      const headers = res.status === 429 && res.error.wait ? { 'Retry-After': String(res.error.wait) } : {};
+      return json({ error: res.error }, res.status, headers);
+    }
+    if (res.body && res.body.file) {
+      const f = res.body.file;
+      return new Response(f.body, { status: 200, headers: { ...API_HEADERS, 'Content-Type': f.type, 'Content-Disposition': `attachment; filename="${f.name}"` } });
+    }
+    return json(res.body, res.status || 200);
+  };
 }
 
 const ROUTES = [
   ['GET', /^\/api\/health$/, health],
+  ['POST', /^\/api\/account$/, toStore('account')],
+  ['POST', /^\/api\/account\/delete$/, toStore('accountDelete')],
+  ['POST', /^\/api\/pin\/check$/, toStore('pinCheck')],
+  ['POST', /^\/api\/pin\/change$/, toStore('pinChange')],
+  ['POST', /^\/api\/recovery\/new$/, toStore('recoveryNew')],
+  ['GET', /^\/api\/devices$/, toStore('devices')],
+  ['POST', /^\/api\/devices\/remove$/, toStore('devicesRemove')],
+  ['POST', /^\/api\/device\/code$/, toStore('deviceCode')],
+  ['POST', /^\/api\/device\/link$/, toStore('deviceLink')],
+  ['POST', /^\/api\/restore$/, toStore('restore')],
+  ['POST', /^\/api\/restore\/slow$/, toStore('restoreSlow')],
+  ['POST', /^\/api\/restore\/slow\/finish$/, toStore('restoreSlowFinish')],
+  ['POST', /^\/api\/restore\/stop$/, toStore('restoreStop')],
+  ['POST', /^\/api\/sync$/, toStore('sync')],
+  ['POST', /^\/api\/confirm\/ask$/, toStore('confirmAsk')],
+  ['POST', /^\/api\/confirm\/cancel$/, toStore('confirmCancel')],
+  ['POST', /^\/api\/confirm\/view$/, toStore('confirmView')],
+  ['POST', /^\/api\/confirm\/answer$/, toStore('confirmAnswer')],
+  ['POST', /^\/api\/confirm\/undo$/, toStore('confirmUndo')],
+  ['POST', /^\/api\/confirm\/hire-again$/, toStore('confirmHireAgain')],
+  ['POST', /^\/api\/confirm\/stop$/, toStore('confirmStop')],
+  ['POST', /^\/api\/receipt\/view$/, toStore('receiptView')],
+  ['POST', /^\/api\/card$/, toStore('card')],
+  ['POST', /^\/api\/card\/stop$/, toStore('cardStop')],
+  ['POST', /^\/api\/card\/view$/, toStore('cardView')],
+  ['POST', /^\/api\/crew\/invite$/, toStore('crewInvite')],
+  ['POST', /^\/api\/crew\/join$/, toStore('crewJoin')],
+  ['POST', /^\/api\/claim\/code$/, toStore('claimCode')],
+  ['POST', /^\/api\/claim$/, toStore('claim')],
+  ['GET', /^\/api\/export$/, toStore('exportData')],
+  ['POST', /^\/api\/demo\/start$/, toStore('demoStart')],
+  ['POST', /^\/api\/demo\/leave$/, toStore('demoLeave')],
+  ['POST', /^\/api\/demo\/links$/, toStore('demoLinks')],
 ];
 
 function errorResponse(err) {
