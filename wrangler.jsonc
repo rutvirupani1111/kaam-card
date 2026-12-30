@@ -4,6 +4,9 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Runs before every deploy and dev start: all 4 languages present, and no file that phones cache changed
+  // without a new ?v= number (scripts/asset-versions.mjs). A failure stops the deploy.
+  "build": { "command": "node scripts/check-strings.mjs" },
   "workers_dev": true,
   "preview_urls": false,
   "assets": {
@@ -11,8 +14,9 @@
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "404-page",
-    // Pages, scripts and images never run the Worker. Only these addresses do.
-    "run_worker_first": ["/api/*"]
+    // Pages, scripts and images never run the Worker. Only these addresses do: the API, and the 404 page
+    // asked for by name, so it answers with a 404 status (src/worker.js).
+    "run_worker_first": ["/api/*", "/404", "/404/", "/404.html"]
   },
   "durable_objects": {
     "bindings": [

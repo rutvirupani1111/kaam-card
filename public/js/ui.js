@@ -130,6 +130,7 @@
     e.code = (body && body.code) || 'server';
     e.wait = body && body.wait;
     e.field = body && body.field;
+    e.reason = body && body.reason;
     e.extra = body || {};
     return e;
   }
@@ -160,14 +161,25 @@
   }
   function api(path, body, token, opts) { return request('POST', path, body || {}, token, opts); }
   function apiGet(path, token) { return request('GET', path, null, token); }
+  // The server's own sentences are English and meant for logs. People only ever see our strings, picked
+  // by the error code and, for a bad field, by the field and the reason it was refused.
+  var REASON_KEY = { required: 'err_r_required', long: 'err_r_long', choice: 'err_r_choice', date: 'err_r_date', pin: 'err_field_pin', weak_pin: 'err_weak_pin', phone: 'err_field_phone' };
+  function invalidText(field, reason) {
+    if (field && reason && has('err_' + field + '_' + reason)) return t('err_' + field + '_' + reason);
+    if (REASON_KEY[reason] && has(REASON_KEY[reason])) return t(REASON_KEY[reason]);
+    if (field && has('err_field_' + field)) return t('err_field_' + field);
+    if (reason === 'number' && has('err_r_number')) return t('err_r_number');
+    return t('err_invalid');
+  }
   function errText(e) {
     if (!e) return t('err_server');
+    if (e.busy && has('err_storage_busy')) return t('err_storage_busy');
     if (e.slow) return t('err_slow_net');
     if (e.offline) return t('err_offline');
     if (e.code === 'too_many' && e.extra && e.extra.what && has('err_too_many_' + e.extra.what)) return t('err_too_many_' + e.extra.what);
     if (e.status === 429 && e.code === 'slow_down') return t('err_slow_down', { n: Math.max(1, Math.ceil((e.wait || 60) / 60)) });
     if (e.code === 'ask_wait') return t('err_ask_wait', { n: e.extra.hours || 24 });
-    if (e.code === 'invalid' && e.field && has('err_field_' + e.field)) return t('err_field_' + e.field);
+    if (e.code === 'invalid') return invalidText(e.field, e.reason || (e.extra && e.extra.reason));
     if (has('err_' + e.code)) return t('err_' + e.code);
     return t('err_server');
   }

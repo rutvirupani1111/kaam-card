@@ -1,7 +1,10 @@
 // Fails when a string is missing a language, when visible words sit in screen code instead of the strings
-// files, or when a banned word or mark is used. Run: node scripts/check-strings.mjs
+// files, when a banned word or mark is used, or when a file phones cache changed without a new ?v= number.
+// Run: node scripts/check-strings.mjs
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
+import { checkAssetVersions, committedRecord } from './asset-versions.mjs';
 
 const root = new URL('../public/js/', import.meta.url);
 const ctx = { window: {} };
@@ -59,6 +62,10 @@ for (const f of ['app.js', 'public.js', 'ui.js', 'cardview.js', 'sync.js', 'db.j
   }
   const ui = readFileSync(new URL('ui.js', root), 'utf8');
   if (!ui.includes(`icons.svg?v=${iconV}#`)) problems.push('ui.js: icons.svg version differs from sw.js');
+  // A cached file that changed since the last commit needs a higher number than that commit had
+  // (scripts/asset-versions.mjs). The record is only rewritten when everything above passed too.
+  const record = fileURLToPath(new URL('asset-versions.json', import.meta.url));
+  problems.push(...checkAssetVersions(fileURLToPath(new URL('../', root)), record, { baseline: committedRecord(record), write: !problems.length }));
 }
 
 if (problems.length) {

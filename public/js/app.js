@@ -8,7 +8,7 @@
   var LOCK_MS = 5 * 60000;
 
   var S = {
-    db: null, demo: false, profiles: [], prof: null, unlocked: {},
+    db: null, ready: false, demo: false, profiles: [], prof: null, unlocked: {},
     recs: [], payers: [], crews: [], members: [], att: [], cpays: [],
     homeMonth: null, filter: 'all', payerFilter: '', listLimit: 100, week: null, showArchived: false,
     sync: { name: 'idle' }, offlineClosed: false, onb: null, onbPin: null, el: {}, sheetOpen: null, attQueue: {},
@@ -251,12 +251,17 @@
     S.el.action = h('div', { class: 'actionbar' });
     S.el.nav = h('nav', { class: 'bottomnav', 'aria-label': t('nav_label') });
     S.el.toast = h('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' });
-    app.appendChild(h('a', { class: 'skip', href: '#main', onclick: function (e) { e.preventDefault(); S.el.main.focus(); } }, t('skip_link')));
+    S.el.skip = h('a', { class: 'skip', href: '#main', onclick: function (e) { e.preventDefault(); S.el.main.focus(); } }, t('skip_link'));
+    app.appendChild(S.el.skip);
     [S.el.top, S.el.demo, S.el.banners, S.el.main, S.el.action, S.el.nav, S.el.toast].forEach(function (x) { app.appendChild(x); });
     S.el.main.setAttribute('tabindex', '-1');
   }
   var LANG_SHORT = { hi: 'हि', gu: 'ગુ', mr: 'म', en: 'En' };
   function renderTop(scr) {
+    // The frame is built once, but the language can change under it (switching person, opening a profile
+    // saved in another language), so its words are set again on every screen.
+    S.el.skip.textContent = t('skip_link');
+    S.el.nav.setAttribute('aria-label', t('nav_label'));
     S.el.title.textContent = scr.title || t('product_name');
     document.title = (scr.title ? scr.title + ' - ' : '') + t('product_name');
     S.el.back.hidden = !scr.back;
@@ -522,8 +527,16 @@
     [/^\/links$/, scrLinks, { kind: 'employer' }],
   ];
   function homeFor(p) { return p && p.kind === 'employer' ? '#/crews' : '#/home'; }
+  var routeQueued = false;
   function route(keepScroll) {
     var r = currentRoute();
+    // Nothing is decided before the saved profiles are read: with an empty list every address would send a
+    // returning person to "Get started". The sample keeps its own store, so it starts without waiting for
+    // the real one, which another tab may be holding.
+    if (!S.ready && !(r.path === '/demo' && !S.demo)) {
+      if (!routeQueued) { routeQueued = true; openStore().then(function () { routeQueued = false; route(); }, storageFailed); }
+      return;
+    }
     if (S.sheetOpen && keepScroll !== true) S.sheetOpen();
     document.body.classList.remove('printing');
     var match = null, fn = null, opts = null;
@@ -952,6 +965,7 @@
     } }, icon('plus', 's'), t('ot_add'));
     var otBox = h('div', { class: 'otbox' }, otToggle, otFields);
     var rateIn = h('input', { id: 'f-rate', type: 'text', inputmode: 'numeric', maxlength: '9', value: f.rate, oninput: function (e) { f.rate = e.target.value; f.rateTouched = true; update(); } });
+    var rateBy = {};
     var paidIn = h('input', { id: 'f-paid', type: 'text', inputmode: 'numeric', maxlength: '9', value: f.paidStr, oninput: function (e) { f.paidStr = e.target.value; } });
     var placeIn = h('input', { id: 'f-place', type: 'text', maxlength: '60', value: f.place, oninput: function (e) { f.place = e.target.value; } });
     var noteIn = h('textarea', { id: 'f-note', maxlength: '500', rows: '2', oninput: function (e) { f.note = e.target.value; } });
@@ -1036,9 +1050,17 @@
       group(t('work'), h('div', null, workShow, workGrid)),
       group(t('when'), h('div', null, radios('when', [{ value: 'today', label: t('today'), icon: 'd-today' }, { value: 'yesterday', label: t('yesterday'), icon: 'd-yesterday' }, { value: 'pick', label: t('pick_dates'), icon: 'd-pick' }], f.when, function (v) { f.when = v; pickBox.hidden = v !== 'pick'; autoQty(); update(); }, 'tiles3'), pickBox)),
       group(t('how_long'), h('div', null, radios('unit', [{ value: 'day', label: t('unit_day'), icon: 'u-day' }, { value: 'hour', label: t('unit_hour'), icon: 'u-hour' }, { value: 'month', label: t('unit_month'), icon: 'u-month' }, { value: 'job', label: t('unit_job'), icon: 'u-job' }], f.unit, function (v) {
+        // A rate belongs to its unit: 500 a day is not 500 a month. The new unit gets what was typed for it
+        // earlier in this form, else this payer's last rate for it, else an empty box.
+        rateBy[f.unit] = { rate: f.rate, touched: f.rateTouched };
         f.unit = v;
+        var kept = rateBy[v];
+        var lastRate = !kept && f.payerId && f.payerId !== '_new' ? lastFor(f.payerId, v) : null;
+        f.rate = kept ? kept.rate : lastRate ? String(lastRate.rate / 100) : '';
+        f.rateTouched = kept ? kept.touched : false;
+        rateIn.value = f.rate;
+        setErr('f-rate', '');
         if (v === 'month' && !rec && f.when !== 'pick') { f.when = 'pick'; f.from = tdy.slice(0, 8) + '01'; f.to = tdy; fromIn.value = f.from; toIn.value = f.to; pickBox.hidden = false; var wp = q('#when-pick'); if (wp) wp.checked = true; markChip('when', 'pick'); }
-        if (!f.rateTouched && f.payerId) { var l = lastFor(f.payerId, v); f.rate = l ? String(l.rate / 100) : ''; rateIn.value = f.rate; }
         if (v === 'month') { f.qty = 1; qtyIn.value = '1'; }
         update();
       }, 'tiles4'), qtyField, leaveBox, otBox)),
@@ -2493,30 +2515,41 @@
   }
 
   // ---------- boot ----------
-  function boot() {
-    S.demo = localStorage.getItem('kc_demo') === '1';
+  // Opens the phone store once, reads the saved profiles and picks the last one used. Every route waits
+  // for this; db.js gives up after a few seconds if another tab holds the store, so this never hangs.
+  var storeOpening = null;
+  function openStore() {
+    if (storeOpening) return storeOpening;
     S.db = new window.KC_DB.Db(S.demo ? 'kaam-card-demo' : 'kaam-card');
     SYNC.init({ db: S.db, profiles: function () { return S.profiles; }, onApplied: onSynced, onState: onSyncState, onProfile: onProfileChanged });
-    shell();
-    loadProfiles().then(function () {
+    storeOpening = loadProfiles().then(function () {
       var lastId = localStorage.getItem('kc_last_' + (S.demo ? 'demo' : 'main'));
       var last = findProfile(lastId) || (S.profiles.length === 1 ? S.profiles[0] : null);
       return last ? selectProfile(last) : null;
     }).then(function () {
-      route();
+      S.ready = true;
       SYNC.schedule(600);
       if (navigator.onLine) drainAskQueue();
-    }, function (e) {
-      // Phone storage did not open: say why and offer a way out, never a blank page.
-      KC.clear(S.el.main);
-      S.el.main.appendChild(h('div', { class: 'state' },
-        h('p', { class: 'err', role: 'alert' }, t(e && e.busy ? 'err_storage_busy' : 'err_storage')),
-        btn(t('try_again'), function () { location.reload(); }, 'main')));
     });
+    return storeOpening;
+  }
+  // Phone storage did not open: say why and offer a way out, never a blank page.
+  function storageFailed(e) {
+    KC.clear(S.el.main);
+    KC.clear(S.el.action);
+    S.el.action.hidden = true;
+    S.el.main.appendChild(h('div', { class: 'state' },
+      h('p', { class: 'err', role: 'alert' }, t(e && e.busy ? 'err_storage_busy' : 'err_storage')),
+      btn(t('try_again'), function () { location.reload(); }, 'main')));
+  }
+  function boot() {
+    S.demo = localStorage.getItem('kc_demo') === '1';
+    shell();
+    route();
     window.addEventListener('hashchange', function () { route(); });
-    window.addEventListener('online', function () { S.offlineClosed = false; renderBanners(); drainAskQueue(); });
+    window.addEventListener('online', function () { S.offlineClosed = false; renderBanners(); if (S.ready) drainAskQueue(); });
     window.addEventListener('offline', function () { S.offlineClosed = false; renderBanners(); });
-    document.addEventListener('kc-voices', function () { var r = currentRoute(); if (r.path === '/home') route(true); });
+    document.addEventListener('kc-voices', function () { var r = currentRoute(); if (S.ready && r.path === '/home') route(true); });
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(function () {});
   }
   boot();

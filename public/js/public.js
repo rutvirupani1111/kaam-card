@@ -185,8 +185,9 @@
         return show(nodes);
       }
       if (d.own) return show(nodes);
-      // Two lines for someone who got this link out of the blue.
-      main.appendChild(h('div', { class: 'note trust' }, h('div', null, h('p', null, t('c_trust_what')), h('p', null, t('c_trust_yes', { name: name })), h('a', { href: '/', target: '_blank', rel: 'noopener' }, t('about_link')))));
+      // Two lines for someone who got this link out of the blue. The second names the button on screen:
+      // Yes on the first view, Send once they say something is wrong.
+      main.appendChild(h('div', { class: 'note trust' }, h('div', null, h('p', null, t('c_trust_what')), h('p', null, t(wrongMode ? 'c_trust_send' : 'c_trust_yes', { name: name })), h('a', { href: '/', target: '_blank', rel: 'noopener' }, t('about_link')))));
       var nameInput = h('input', { id: 'pname', type: 'text', maxlength: '60', autocomplete: 'name', placeholder: d.payerName || '', value: payerName, oninput: function (e) { payerName = e.target.value; } });
       main.appendChild(h('div', { class: 'field' }, h('label', { for: 'pname' }, t('c_your_name', { name: name })), nameInput));
       var err = h('p', { class: 'err', role: 'alert' });

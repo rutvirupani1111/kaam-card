@@ -30,7 +30,7 @@ A free web app for daily-wage workers and the people who pay them. A worker keep
   - `Hasher` (`src/hasher.js`) hashes PINs with scrypt.
   - `Limiter` (`src/limiter.js`) is the flood guard.
 - `public/js/core.js` holds the money, date, status and card rules. The phone and the server both use it.
-- All visible words live in `public/js/strings/`. `node scripts/check-strings.mjs` checks every key has all 4 languages and that asset versions match.
+- All visible words live in `public/js/strings/`. `node scripts/check-strings.mjs` checks every key has all 4 languages and that asset versions match and went up when files changed.
 - No secrets in the code or the config. The app makes its own signing key and salt on first run.
 
 ## Run it on your computer
@@ -52,4 +52,4 @@ You need a free Cloudflare account.
 3. Deploy: `npx wrangler@4.20.0 deploy`
 4. Open the live address once so the database steps run.
 
-When you change any file in `public/css` or `public/js`, raise the `?v=` number in `public/app.html` and `public/sw.js` together, so phones pick up the new files.
+When you change any file in `public/css`, `public/js` or `public/img`, raise the `?v=` number in every page in `public/` and in `public/sw.js`, so phones pick up the new files. `node scripts/check-strings.mjs` fails when a file changed since the last commit and the number did not go up, and then records the new files in `scripts/asset-versions.json`. Commit that file with the change. `wrangler deploy` runs the same check first and stops if it fails.

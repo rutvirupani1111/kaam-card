@@ -92,9 +92,10 @@ async function flood(request, env) {
 
 // ---------- routes ----------
 
+// Public, so it says only that the app and its database answer. Schema and size stay in the logs.
 async function health(request, env) {
-  const s = await store(env).health();
-  return json({ ok: true, version: APP_VERSION, schema: s.schema, databaseSize: s.bytes });
+  await store(env).health();
+  return json({ ok: true, version: APP_VERSION });
 }
 
 async function readBody(request) {
@@ -186,10 +187,21 @@ function errorResponse(err) {
   return json({ error: { code: 'server', message: 'Something went wrong on our side. Please try again.' } }, 500);
 }
 
+// The 404 page is a file in public/, so asking for it by name would answer 200 and tell crawlers and
+// link checkers the address is real. wrangler.jsonc sends these paths here so they answer 404.
+const NOT_FOUND_PAGE = new Set(['/404', '/404/', '/404.html']);
+async function notFoundPage(request, env) {
+  const page = await env.ASSETS.fetch(new Request(new URL('/404', request.url)));
+  const headers = new Headers(page.headers);
+  headers.delete('etag');
+  return new Response(request.method === 'HEAD' ? null : page.body, { status: 404, statusText: 'Not Found', headers });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (NOT_FOUND_PAGE.has(path)) return notFoundPage(request, env);
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
       await flood(request, env);
