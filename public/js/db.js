@@ -3,13 +3,18 @@
 (function () {
   'use strict';
   var STORES = ['records', 'payers', 'crews', 'members', 'attendance', 'crewPayments'];
-  var dbs = {};
+  // One open request per store, kept until it answers. A wait that runs out does not give it up: a slow
+  // first open (a cold phone creating the store while the app's files download) can still finish, and the
+  // next wait gets the store at once instead of starting a new open behind the old one.
+  var conns = {};
 
-  function open(name) {
-    if (dbs[name]) return dbs[name];
-    dbs[name] = new Promise(function (resolve, reject) {
-      if (!window.indexedDB) { reject(new Error('no indexeddb')); return; }
-      var req = indexedDB.open(name, 1);
+  function connect(name) {
+    if (conns[name]) return conns[name];
+    var state = { blocked: false, done: false, db: null };
+    var p = new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { state.done = true; reject(new Error('no indexeddb')); return; }
+      var req;
+      try { req = indexedDB.open(name, 1); } catch (e) { state.done = true; reject(e); return; }
       req.onupgradeneeded = function () {
         var db = req.result;
         db.createObjectStore('profiles', { keyPath: 'id' });
@@ -18,21 +23,38 @@
         ob.createIndex('pid', 'pid');
         db.createObjectStore('meta', { keyPath: ['pid', 'key'] });
       };
-      var done = false;
-      // Opening can stall with no answer at all when another tab holds the database open (for example while
-      // the sample is being removed). After 6 seconds the app says so instead of showing a blank page.
-      var timer = setTimeout(function () { if (!done) { done = true; delete dbs[name]; var e = new Error('busy'); e.busy = true; reject(e); } }, 6000);
       req.onsuccess = function () {
         var db = req.result;
+        state.done = true;
+        state.db = db;
         // Another tab needs to change or remove this database: let go of it and reload, so neither tab hangs.
-        db.onversionchange = function () { db.close(); delete dbs[name]; location.reload(); };
-        if (done) { db.close(); return; }
-        done = true; clearTimeout(timer); resolve(db);
+        db.onversionchange = function () { db.close(); if (conns[name] === p) delete conns[name]; location.reload(); };
+        resolve(db);
       };
-      req.onerror = function () { if (done) return; done = true; clearTimeout(timer); delete dbs[name]; reject(req.error); };
-      req.onblocked = function () { if (done) return; done = true; clearTimeout(timer); delete dbs[name]; var e = new Error('blocked'); e.busy = true; reject(e); };
+      req.onerror = function () { state.done = true; reject(req.error); };
+      // Another tab holds the store open. The open is not over: it goes on once that tab lets go, so this
+      // only notes it for the words shown if the wait runs out.
+      req.onblocked = function () { state.blocked = true; };
     });
-    return dbs[name];
+    p.state = state;
+    conns[name] = p;
+    p.catch(function () { if (conns[name] === p) delete conns[name]; });
+    return p;
+  }
+
+  // Waits up to api.wait ms for the store. Out of time: an error marked busy (another tab is holding it)
+  // or storageSlow (no answer yet: a slow phone, or a tab that cannot answer). The open itself goes on.
+  function open(name) {
+    var c = connect(name);
+    if (c.state.db) return Promise.resolve(c.state.db);
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        var e = new Error(c.state.blocked ? 'blocked' : 'slow');
+        if (c.state.blocked) e.busy = true; else e.storageSlow = true;
+        reject(e);
+      }, api.wait);
+      c.then(function (db) { clearTimeout(timer); resolve(db); }, function (e) { clearTimeout(timer); reject(e); });
+    });
   }
 
   function Db(name) { this.name = name; }
@@ -95,9 +117,14 @@
   };
   Db.prototype.destroy = function () {
     var name = this.name;
-    return (dbs[name] || Promise.resolve(null)).catch(function () { return null; }).then(function (db) {
+    var c = conns[name];
+    delete conns[name];
+    // This tab lets go of its own copy first, so the delete does not wait for it. An open still waiting
+    // is let go of when it lands; the delete runs after it either way.
+    var mine = !c ? Promise.resolve(null) : Promise.race([c.catch(function () { return null; }), new Promise(function (r) { setTimeout(function () { r(null); }, api.wait); })]);
+    return mine.then(function (db) {
       if (db) { db.onversionchange = null; db.close(); }
-      delete dbs[name];
+      else if (c) c.then(function (late) { late.onversionchange = null; late.close(); }, function () {});
       return new Promise(function (resolve) {
         var r = indexedDB.deleteDatabase(name);
         r.onsuccess = r.onerror = r.onblocked = function () { resolve(); };
@@ -105,5 +132,10 @@
     });
   };
 
-  window.KC_DB = { Db: Db, STORES: STORES };
+  // An open of this store that has had no answer at all yet.
+  function stuck(name) { return !!(conns[name] && !conns[name].state.done); }
+
+  // wait: how long one wait for the store lasts. The app waits twice before it says anything.
+  var api = { Db: Db, STORES: STORES, stuck: stuck, wait: 8000 };
+  window.KC_DB = api;
 })();

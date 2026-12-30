@@ -1557,14 +1557,15 @@ const HANDLERS = {
       const pname = Object.fromEntries(payers.map((p) => [p.id, p.name]));
       const recs = this.rows('select * from records where worker_id = ? order by date_from', me.id);
       if (format === 'csv') {
-        const head = ['date_from', 'date_to', 'kind', 'payer', 'work', 'unit', 'qty', 'rate_rupees', 'earned_rupees', 'paid_rupees', 'method', 'place', 'note', 'status', 'record_code'];
+        // month: the month the app counts the record in (C.recordMonth), so totals by month in a sheet match Home and the card.
+        const head = ['date_from', 'date_to', 'kind', 'payer', 'work', 'unit', 'qty', 'rate_rupees', 'earned_rupees', 'paid_rupees', 'method', 'place', 'note', 'status', 'record_code', 'month'];
         const lines = [head.join(',')];
         for (const r of recs) {
           const v = this.row('select data, hash from record_versions where record_id = ? and version = ?', r.id, r.version);
           const d = JSON.parse(v.data);
           const rs = (p) => (p === null || p === undefined ? '' : (p / 100).toFixed(2));
           lines.push([d.date_from, d.date_to, r.kind, pname[r.payer_id] || '', d.work_type === 'other' ? d.work_other : (d.work_type || ''), d.unit || '', d.qty ?? '',
-            r.kind === 'work' ? rs(d.rate) : '', r.kind === 'work' ? rs(d.earned) : '', rs(r.kind === 'work' ? d.paid : d.amount), d.method || '', d.place || '', d.note || '', r.status, C.recordCode(v.hash)].map(U.csvCell).join(','));
+            r.kind === 'work' ? rs(d.rate) : '', r.kind === 'work' ? rs(d.earned) : '', rs(r.kind === 'work' ? d.paid : d.amount), d.method || '', d.place || '', d.note || '', r.status, C.recordCode(v.hash), C.recordMonth(d, day)].map(U.csvCell).join(','));
         }
         return { file: { name: `kaam-card-${day}.csv`, type: 'text/csv; charset=utf-8', body: '\ufeff' + lines.join('\r\n') } };
       }
@@ -1572,7 +1573,7 @@ const HANDLERS = {
         exportedAt: new Date().toISOString(), person: this.personOut(me),
         payers: payers.map((p) => this.payerOut(p)),
         records: recs.map((r) => ({
-          id: r.id, kind: r.kind, author: r.author, payer: pname[r.payer_id] || '', status: r.status,
+          id: r.id, kind: r.kind, author: r.author, payer: pname[r.payer_id] || '', status: r.status, month: C.recordMonth(r, day),
           versions: this.rows('select version, data, removed, author, hash, prev_hash, created_at from record_versions where record_id = ? order by version', r.id).map((v) => ({ ...v, data: JSON.parse(v.data), removed: !!v.removed })),
           answers: this.rows('select version, by_side, answer, reason, note, payer_name, created_at, undone_at from answers where record_id = ?', r.id),
         })),

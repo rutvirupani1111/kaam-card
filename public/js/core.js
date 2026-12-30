@@ -299,12 +299,37 @@
     return { byPayer: by, totalDue: total, people: people, advance: advance };
   };
 
-  // Days, earned and received for one month (a record belongs to the month it starts in).
-  C.monthTotals = function (records, key) {
+  // The one month rule. Every screen and the server ask this which month a record counts in: Home, the
+  // month groups in Records, the work card on the phone and at /card, the printed card and the export.
+  // A record counts whole in the month that holds most of its days, so a week from 30 Nov to 6 Dec counts
+  // in December. On a tie the earlier month wins (31 Dec to 1 Jan stays in December). Days after today
+  // do not count yet: a week shared on Wednesday 31 Dec that runs to Sunday 4 Jan stays in December
+  // until most of its days are behind it.
+  // Why whole records and not days split by date: a record keeps a count of days, not which dates were
+  // worked (5 days in a Monday to Sunday week), so a split would be a guess in part days and part rupees.
+  // Kept whole, a month's total is always the sum of the records listed under it.
+  C.recordMonth = function (d, today) {
+    var from = d && d.date_from;
+    if (!from) return '';
+    var to = d.date_to && d.date_to > from ? d.date_to : from;
+    if (today && today >= from && today < to) to = today;
+    var best = from.slice(0, 7), most = 0;
+    for (var k = best, last = to.slice(0, 7); k <= last; k = C.addMonths(k, 1)) {
+      var next = C.addMonths(k, 1) + '-01';
+      var a = k + '-01' > from ? k + '-01' : from;
+      var b = C.addDays(next, -1) < to ? C.addDays(next, -1) : to;
+      var n = C.daysInRange(a, b);
+      if (n > most) { most = n; best = k; }
+    }
+    return best;
+  };
+
+  // Days, earned and received for one month, by the month rule above.
+  C.monthTotals = function (records, key, today) {
     var t = { days: 0, hours: 0, jobs: 0, months: 0, earned: 0, received: 0, count: 0 };
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
-      if (r.status === 'removed' || r.status === 'disputed' || r.localOnly || !d.date_from || d.date_from.slice(0, 7) !== key) continue;
+      if (r.status === 'removed' || r.status === 'disputed' || r.localOnly || C.recordMonth(d, today) !== key) continue;
       t.count++;
       if (r.kind === 'work') {
         if (d.unit === 'day') t.days += d.qty; else if (d.unit === 'hour') t.hours += d.qty; else if (d.unit === 'month') t.months += d.qty; else t.jobs++;
@@ -409,23 +434,21 @@
   C.cardSummary = function (person, records, payers, settings, today) {
     var s = C.cardSettings(settings);
     var cur = today.slice(0, 7);
-    // The last 12 months start on the 1st of the first month shown, so totals and bars cover the same days.
-    var start = s.period === 'all' ? '0000-00-00' : C.addMonths(cur, -11) + '-01';
+    // The last 12 months are the 12 months shown, by the month each record counts in, so totals and bars
+    // always cover the same records. A month not started yet is never on the card.
+    var start = s.period === 'all' ? '0000-00' : C.addMonths(cur, -11);
     var t = { daysConfirmed: 0, daysOwn: 0, hours: 0, jobs: 0, monthly: 0, earned: 0, dayEarned: 0, dayQty: 0 };
     var months = {}, per = {}, firstMonth = null;
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
-      if (r.kind !== 'work' || !d.date_from || d.date_from < start || d.date_from > today) continue;
+      if (r.kind !== 'work' || !d.date_from) continue;
+      var mk = C.recordMonth(d, today);
+      if (mk < start || mk > cur) continue;
       // A confirmation that looks like the worker's own (r.flagged) counts as added by the worker.
       var conf = !!C.CONFIRMED[r.status] && !r.flagged, own = !!C.OWN[r.status] || (!!C.CONFIRMED[r.status] && !!r.flagged);
       if (!conf && !(own && s.showSelf)) continue;
       // "Days are right, money not agreed": the days count, the money does not.
       var money = r.status === 'days_confirmed' ? 0 : (d.earned || 0);
-      // A record counts in the month that holds most of its dates, so a week from 30 Nov to 6 Dec counts in December.
-      var mid = d.date_from;
-      if (d.date_to && d.date_to > d.date_from) mid = C.addDays(d.date_from, Math.floor(C.daysBetween(d.date_from, d.date_to) / 2));
-      if (mid > today) mid = today;
-      var mk = mid.slice(0, 7);
       if (!firstMonth || mk < firstMonth) firstMonth = mk;
       var m = months[mk] || (months[mk] = { conf: 0, own: 0, any: false });
       m.any = true;

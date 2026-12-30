@@ -39,6 +39,8 @@ h1:focus, h2:focus { outline: none; }
 .row.wrap { flex-wrap: wrap; }
 .row.between { justify-content: space-between; }
 .stack > * + * { margin-top: .75rem; }
+/* A button is inline, so two in a stack would sit side by side with no gap. In a stack each gets its own line. */
+.stack > .btn { display: flex; width: 100%; }
 [hidden] { display: none !important; }
 
 /* buttons */

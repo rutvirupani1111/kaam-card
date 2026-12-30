@@ -174,6 +174,7 @@
   function errText(e) {
     if (!e) return t('err_server');
     if (e.busy && has('err_storage_busy')) return t('err_storage_busy');
+    if (e.storageSlow && has('err_storage_slow')) return t('err_storage_slow');
     if (e.slow) return t('err_slow_net');
     if (e.offline) return t('err_offline');
     if (e.code === 'too_many' && e.extra && e.extra.what && has('err_too_many_' + e.extra.what)) return t('err_too_many_' + e.extra.what);

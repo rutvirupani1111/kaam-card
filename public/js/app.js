@@ -843,7 +843,7 @@
     }
     if (bal.advance > 0) body.push(h('p', { class: 'note' }, t('advance_not_worked', { amount: KC.money(bal.advance) })));
     var mk = S.homeMonth || today().slice(0, 7);
-    var mt = C.monthTotals(recs, mk);
+    var mt = C.monthTotals(recs, mk, today());
     body.push(h('section', { class: 'box month', 'aria-label': t('this_month') },
       h('div', { class: 'month-head' },
         h('button', { type: 'button', class: 'iconbtn', 'aria-label': t('prev_month'), onclick: function () { S.homeMonth = C.addMonths(mk, -1); route(true); } }, icon('back')),
@@ -1243,11 +1243,15 @@
       return { title: t('nav_records'), nav: 'worker', body: body, main: linkBtn(t('add_work'), '#/add', 'main', 'plus') };
     }
     var shown = list.slice(0, S.listLimit);
+    var tdy = today();
     var months = {};
     var order = [];
-    shown.forEach(function (r) { var k = r.data.date_from.slice(0, 7); if (!months[k]) { months[k] = []; order.push(k); } months[k].push(r); });
+    // Each record sits under the month it counts in (C.recordMonth), the same month Home and the card use,
+    // so a week from 30 Nov to 6 Dec is listed and counted under December. Newest month first.
+    shown.forEach(function (r) { var k = C.recordMonth(r.data, tdy); if (!months[k]) { months[k] = []; order.push(k); } months[k].push(r); });
+    order.sort().reverse();
     order.forEach(function (k) {
-      var mt = C.monthTotals(list.filter(function (r) { return r.data.date_from.slice(0, 7) === k; }), k);
+      var mt = C.monthTotals(list, k, tdy);
       body.push(h('section', { class: 'monthgroup' },
         h('h2', { class: 'mg-head' }, h('span', null, KC.monthText(k)), h('span', { class: 'mg-tot small' }, t('month_totals', { days: t('days', { n: mt.days === 1 ? 1 : C.qtyText(mt.days) }), earned: KC.money(mt.earned), received: KC.money(mt.received) }))),
         h('ul', { class: 'ruled recs' }, months[k].map(recRow))));
@@ -2515,14 +2519,21 @@
   }
 
   // ---------- boot ----------
-  // Opens the phone store once, reads the saved profiles and picks the last one used. Every route waits
-  // for this; db.js gives up after a few seconds if another tab holds the store, so this never hangs.
+  // Opens the phone store, reads the saved profiles and picks the last one used. Every route waits for
+  // this. db.js reports back after a set wait instead of hanging; a slow first open (a cold phone making
+  // the store while the app's files download) gets a second wait on the same open before anything is said.
+  // A failed open is not kept, so the next route, a language change or Try again opens it fresh.
   var storeOpening = null;
   function openStore() {
     if (storeOpening) return storeOpening;
-    S.db = new window.KC_DB.Db(S.demo ? 'kaam-card-demo' : 'kaam-card');
-    SYNC.init({ db: S.db, profiles: function () { return S.profiles; }, onApplied: onSynced, onState: onSyncState, onProfile: onProfileChanged });
-    storeOpening = loadProfiles().then(function () {
+    if (!S.db) {
+      S.db = new window.KC_DB.Db(S.demo ? 'kaam-card-demo' : 'kaam-card');
+      SYNC.init({ db: S.db, profiles: function () { return S.profiles; }, onApplied: onSynced, onState: onSyncState, onProfile: onProfileChanged });
+    }
+    var opening = loadProfiles().catch(function (e) {
+      if (e && (e.busy || e.storageSlow)) return loadProfiles();
+      throw e;
+    }).then(function () {
       var lastId = localStorage.getItem('kc_last_' + (S.demo ? 'demo' : 'main'));
       var last = findProfile(lastId) || (S.profiles.length === 1 ? S.profiles[0] : null);
       return last ? selectProfile(last) : null;
@@ -2531,15 +2542,35 @@
       SYNC.schedule(600);
       if (navigator.onLine) drainAskQueue();
     });
-    return storeOpening;
+    storeOpening = opening;
+    opening.catch(function () { if (storeOpening === opening) storeOpening = null; });
+    // The service worker downloads every app file when it installs. On a first visit that waits until the
+    // store is open, so the two do not slow each other down on a cheap phone. A browser that already has
+    // the worker still checks it for updates on every visit.
+    opening.then(registerWorker, function () {});
+    return opening;
+  }
+  var workerAsked = false;
+  function registerWorker() {
+    if (workerAsked) return;
+    workerAsked = true;
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(function () {});
   }
   // Phone storage did not open: say why and offer a way out, never a blank page. It is drawn as a full
   // screen, so the top bar gets its title and language button and loses the Back arrow. Changing the
-  // language comes back here through route(), which draws this again in the new words.
+  // language comes back here through route(), which opens the store again and draws this in the new
+  // words if it still fails.
   function storageFailed(e) {
+    var key = e && e.busy ? 'err_storage_busy' : e && e.storageSlow ? 'err_storage_slow' : 'err_storage';
     render({ body: h('div', { class: 'state' },
-      h('p', { class: 'err', role: 'alert' }, t(e && e.busy ? 'err_storage_busy' : 'err_storage')),
-      btn(t('try_again'), function () { location.reload(); }, 'main')) });
+      h('p', { class: 'err', role: 'alert' }, t(key)),
+      btn(t('try_again'), function (ev) {
+        ev.currentTarget.disabled = true;
+        // An open that never answered can only be cleared by loading the page again. Anything else is
+        // tried again here, and picks up an open that finished in the meantime.
+        if (S.db && window.KC_DB.stuck && window.KC_DB.stuck(S.db.name)) location.reload();
+        else route();
+      }, 'main')) });
     // Switch person and Leave sample both need the store that just failed.
     S.el.demo.hidden = true;
   }
@@ -2551,7 +2582,8 @@
     window.addEventListener('online', function () { S.offlineClosed = false; renderBanners(); if (S.ready) drainAskQueue(); });
     window.addEventListener('offline', function () { S.offlineClosed = false; renderBanners(); });
     document.addEventListener('kc-voices', function () { var r = currentRoute(); if (S.ready && r.path === '/home') route(true); });
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(function () {});
+    // Starting the sample does not open the store (it reloads into one that does), so it asks here.
+    if (currentRoute().path === '/demo' && !S.demo) registerWorker();
   }
   boot();
 })();
