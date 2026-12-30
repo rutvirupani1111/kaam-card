@@ -1,11 +1,11 @@
 {
   "about": "Kept by scripts/check-strings.mjs. Fingerprints of the files phones cache and the version numbers they go out under. Commit it with the change.",
-  "v": 7,
+  "v": 8,
   "icons": 2,
   "files": {
     "css/app.css": "0d7a1a0ccb2468adcec1",
     "css/site.css": "593f7f3a3ec60c521042",
-    "js/app.js": "885e389f5b2af3beb480",
+    "js/app.js": "37711a0e9dd9eab4599a",
     "js/cardview.js": "93193a412155b41b3cd8",
     "js/core.js": "044152d6b9e25b2e9123",
     "js/db.js": "90c79cad268a47b8b069",

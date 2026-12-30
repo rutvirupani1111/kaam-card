@@ -1,7 +1,7 @@
 // Keeps the app shell on the phone so Kaam Card opens with no network. API answers are never stored here:
 // the app keeps its own data in IndexedDB. The public pages (/c, /r, /card) are not cached.
-const VERSION = 'kaam-card-v7';
-const V = '?v=7';
+const VERSION = 'kaam-card-v8';
+const V = '?v=8';
 const SHELL = ['/app', '/css/site.css' + V, '/css/app.css' + V, '/js/strings/public.js' + V, '/js/strings/app.js' + V, '/js/core.js' + V, '/js/qr.js' + V,
   '/js/ui.js' + V, '/js/db.js' + V, '/js/sync.js' + V, '/js/cardview.js' + V, '/js/app.js' + V, '/img/icons.svg?v=2', '/img/logo.svg', '/img/icon-192.png', '/img/install-steps.svg', '/manifest.webmanifest'];
 

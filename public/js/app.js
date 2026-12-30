@@ -534,7 +534,7 @@
     // returning person to "Get started". The sample keeps its own store, so it starts without waiting for
     // the real one, which another tab may be holding.
     if (!S.ready && !(r.path === '/demo' && !S.demo)) {
-      if (!routeQueued) { routeQueued = true; openStore().then(function () { routeQueued = false; route(); }, storageFailed); }
+      if (!routeQueued) { routeQueued = true; openStore().then(function () { routeQueued = false; route(); }, function (e) { routeQueued = false; storageFailed(e); }); }
       return;
     }
     if (S.sheetOpen && keepScroll !== true) S.sheetOpen();
@@ -2533,14 +2533,15 @@
     });
     return storeOpening;
   }
-  // Phone storage did not open: say why and offer a way out, never a blank page.
+  // Phone storage did not open: say why and offer a way out, never a blank page. It is drawn as a full
+  // screen, so the top bar gets its title and language button and loses the Back arrow. Changing the
+  // language comes back here through route(), which draws this again in the new words.
   function storageFailed(e) {
-    KC.clear(S.el.main);
-    KC.clear(S.el.action);
-    S.el.action.hidden = true;
-    S.el.main.appendChild(h('div', { class: 'state' },
+    render({ body: h('div', { class: 'state' },
       h('p', { class: 'err', role: 'alert' }, t(e && e.busy ? 'err_storage_busy' : 'err_storage')),
-      btn(t('try_again'), function () { location.reload(); }, 'main')));
+      btn(t('try_again'), function () { location.reload(); }, 'main')) });
+    // Switch person and Leave sample both need the store that just failed.
+    S.el.demo.hidden = true;
   }
   function boot() {
     S.demo = localStorage.getItem('kc_demo') === '1';
