@@ -47,6 +47,20 @@ for (const f of ['app.js', 'public.js', 'ui.js', 'cardview.js', 'sync.js', 'db.j
   }
 }
 
+// Asset versions: every ?v= in the pages and the service worker's list must match, or phones keep old files.
+{
+  const sw = readFileSync(new URL('../sw.js', root), 'utf8');
+  const v = (sw.match(/const V = '\?v=(\d+)'/) || [])[1];
+  const iconV = (sw.match(/icons\.svg\?v=(\d+)/) || [])[1];
+  if (!sw.includes(`const VERSION = 'kaam-card-v${v}'`)) problems.push('sw.js: VERSION and V differ');
+  for (const page of ['app.html', 'index.html', 'c.html', 'r.html', 'card.html', '404.html']) {
+    const html = readFileSync(new URL('../' + page, root), 'utf8');
+    for (const m of html.matchAll(/\?v=(\d+)/g)) if (m[1] !== v) problems.push(`${page}: ?v=${m[1]} but sw.js has ?v=${v}`);
+  }
+  const ui = readFileSync(new URL('ui.js', root), 'utf8');
+  if (!ui.includes(`icons.svg?v=${iconV}#`)) problems.push('ui.js: icons.svg version differs from sw.js');
+}
+
 if (problems.length) {
   console.error(problems.join('\n'));
   console.error(`\n${problems.length} problem(s).`);

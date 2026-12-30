@@ -12,7 +12,7 @@
   function bars(list) {
     var max = 1;
     list.forEach(function (b) { max = Math.max(max, b.conf + b.own); });
-    var wrap = h('div', { class: 'bars', role: 'list', 'aria-label': t('card_bars_label') });
+    var wrap = h('div', { class: 'bars' + (list.length > 12 ? ' many' : ''), role: 'list', 'aria-label': t('card_bars_label') });
     list.forEach(function (b) {
       var total = b.conf + b.own;
       var label = KC.monthText(b.month) + ': ' + t('days', { n: total === 1 ? 1 : C.qtyText(total) }) + (b.own ? ', ' + t('card_own_n', { n: C.qtyText(b.own) }) : '');
@@ -24,6 +24,8 @@
         h('div', { class: 'bar-m', 'aria-hidden': 'true' }, t('mon_' + Number(b.month.slice(5, 7)))));
       wrap.appendChild(col);
     });
+    // With more months than fit, open on the latest ones (where the work is), not the oldest.
+    setTimeout(function () { wrap.scrollLeft = wrap.scrollWidth; }, 0);
     return wrap;
   }
 
@@ -46,7 +48,12 @@
         box(t('card_payers'), String(s.payerCount)),
         s.hireAgain !== undefined ? box(t('card_hire_again'), String(s.hireAgain)) : null);
       out.appendChild(figs);
-      if (s.hours || s.jobs) out.appendChild(h('p', null, t('card_also', { hours: t('hours', { n: s.hours === 1 ? 1 : C.qtyText(s.hours) }), jobs: t('jobs', { n: s.jobs }) })));
+      // Only the parts there are: never "and 0 fixed jobs".
+      var also = [];
+      if (s.hours) also.push(t('hours', { n: s.hours === 1 ? 1 : C.qtyText(s.hours) }));
+      if (s.jobs) also.push(t('jobs', { n: s.jobs }));
+      if (s.monthly) also.push(t('months_pay', { n: s.monthly === 1 ? 1 : C.qtyText(s.monthly) }));
+      if (also.length) out.appendChild(h('p', null, t('card_also_list', { list: also.join(', ') })));
       out.appendChild(h('section', { class: 'wc-sec' },
         h('h2', null, t('card_by_month')),
         bars(s.bars),

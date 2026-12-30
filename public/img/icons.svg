@@ -33,19 +33,31 @@
 <symbol id="key" viewBox="0 0 24 24"><path d="M14 10a4 4 0 1 0-1.2 2.8L20 20M17 17l2-2"/></symbol>
 <symbol id="archive" viewBox="0 0 24 24"><path d="M3 4h18v4H3zM5 8v12h14V8M10 12h4"/></symbol>
 <symbol id="backspace" viewBox="0 0 24 24"><path d="M8 5h12v14H8l-6-7zM11 9l6 6M17 9l-6 6"/></symbol>
-<symbol id="w-mason" viewBox="0 0 24 24"><path d="M12 3l8 8-8 3-3-3zM9 11l-6 6M3 17l3 3"/></symbol>
+<symbol id="w-mason" viewBox="0 0 24 24"><path d="M2 14h11v3.5H2zM2 17.5h11V21H2zM7.5 14v3.5M4.75 17.5V21M10.25 17.5V21M12 11l3-3M15 8l6-5-1.5 6.5z"/></symbol>
 <symbol id="w-helper" viewBox="0 0 24 24"><path d="M4 8h16l-2 6H6zM12 8V4M8 4h8M9 21l3-7 3 7"/></symbol>
 <symbol id="w-painter" viewBox="0 0 24 24"><path d="M4 4h13v5H4zM17 6.5h3V12h-8v3M11 15h2v6h-2z"/></symbol>
 <symbol id="w-carpenter" viewBox="0 0 24 24"><path d="M3 15 14 4l4 4L7 19zM6 14l1 1M9 11l1 1M12 8l1 1M17 19l4-4"/></symbol>
 <symbol id="w-house_help" viewBox="0 0 24 24"><path d="M14 3l-3 9M6 12h9l2 9H4zM8 16v5M12 16v5"/></symbol>
 <symbol id="w-cook" viewBox="0 0 24 24"><path d="M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"/></symbol>
-<symbol id="w-farm" viewBox="0 0 24 24"><path d="M14 4a8 8 0 1 1-8 13M6 17l-3 3M12 9a3 3 0 0 0 3 3"/></symbol>
-<symbol id="w-loading" viewBox="0 0 24 24"><path d="M8 4h8l2 8H6zM6 12h12M9 12l-1 9M15 12l1 9"/></symbol>
+<symbol id="w-farm" viewBox="0 0 24 24"><path d="M12 21v-9M12 12c0-4-3-6-7-6 0 4 3 6 7 6zM12 15c0-4 3-6 7-6 0 4-3 6-7 6zM6 21h12"/></symbol>
+<symbol id="w-loading" viewBox="0 0 24 24"><path d="M4 3h2v15M6 18h14M8 20a2 2 0 1 0 0-.01M10 5h8v6h-8zM10 11h9v7h-9z"/></symbol>
 <symbol id="w-driver" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM3.5 10H10M14 10h6.5M12 14v7"/></symbol>
 <symbol id="w-other" viewBox="0 0 24 24"><path d="M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z"/></symbol>
-<symbol id="p-contractor" viewBox="0 0 24 24"><path d="M4 16a8 8 0 0 1 16 0zM2 16h20M12 8V5M9 9 8 6M15 9l1-3"/></symbol>
+<symbol id="p-contractor" viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0zM5 10h14M12 5v2M9 10.5a3 3 0 0 0 6 0M4 21a8 8 0 0 1 16 0"/></symbol>
 <symbol id="p-household" viewBox="0 0 24 24"><path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></symbol>
 <symbol id="p-shop" viewBox="0 0 24 24"><path d="M3 9l2-5h14l2 5zM4 9v11h16V9M9 20v-6h6v6"/></symbol>
-<symbol id="p-farm" viewBox="0 0 24 24"><path d="M3 20h18M5 20v-8l7-5 7 5v8M9 20v-4h6v4"/></symbol>
+<symbol id="p-farm" viewBox="0 0 24 24"><path d="M3 20h18M12 20v-7M12 13c0-3-2-5-6-5 0 3 2 5 6 5zM12 15c0-3 2-5 6-5 0 3-2 5-6 5zM19 3v2M17 4h4"/></symbol>
 <symbol id="p-other" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/></symbol>
+<symbol id="u-day" viewBox="0 0 24 24"><path d="M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="u-hour" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2"/></symbol>
+<symbol id="u-month" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M7.5 12.5h2M11 12.5h2M14.5 12.5h2M7.5 16h2M11 16h2M14.5 16h2"/></symbol>
+<symbol id="u-job" viewBox="0 0 24 24"><path d="M8 3h8v3H8zM6 4.5H4V21h16V4.5h-2M8.5 14l2.5 2.5 4.5-5"/></symbol>
+<symbol id="d-today" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M12 16.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></symbol>
+<symbol id="d-yesterday" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M14 12l-3.5 2.5L14 17"/></symbol>
+<symbol id="d-pick" viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M8 13h.01M12 13h.01M16 13h.01M8 16.5h.01M12 16.5h.01M16 16.5h.01"/></symbol>
+<symbol id="m-full" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM7.5 12.5l3 3 6-6.5"/></symbol>
+<symbol id="m-part" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 3v18M12 7h3.5M12 10.5h5M12 14h5M12 17.5h3.5"/></symbol>
+<symbol id="m-none" viewBox="0 0 24 24"><path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h8"/></symbol>
+<symbol id="m-cash" viewBox="0 0 24 24"><path d="M2 7h20v10H2zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM5.5 10v4M18.5 10v4"/></symbol>
+<symbol id="m-upi" viewBox="0 0 24 24"><path d="M7 2h10v20H7zM11 18.5h2M10 8.5h4.5L13 7M14 12H9.5l1.5 1.5"/></symbol>
 </svg>

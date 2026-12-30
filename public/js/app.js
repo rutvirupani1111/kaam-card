@@ -32,6 +32,8 @@
   function findCrew(id) { for (var i = 0; i < S.crews.length; i++) if (S.crews[i].id === id) return S.crews[i]; return null; }
   function findMember(id) { for (var i = 0; i < S.members.length; i++) if (S.members[i].id === id) return S.members[i]; return null; }
   function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
+  function isHousehold() { return !!(S.prof && S.prof.kind === 'employer' && S.prof.person && S.prof.person.employerType === 'household'); }
+  var nm = function (name) { return KC.nameEl(name); };
   function btn(label, onclick, cls, ic, attrs) {
     var a = { type: 'button', class: 'btn' + (cls ? ' ' + cls : ''), onclick: onclick };
     if (attrs) for (var k in attrs) a[k] = attrs[k];
@@ -65,6 +67,13 @@
     });
     return fs;
   }
+  function markChip(name, value) {
+    var inp = document.getElementById(name + '-' + value);
+    if (!inp) return;
+    var fs = inp.closest('.chips');
+    var labels = fs ? fs.querySelectorAll('.chip') : [];
+    for (var i = 0; i < labels.length; i++) labels[i].classList.toggle('on', labels[i] === inp.parentNode);
+  }
   function group(legend, content, id) { return h('fieldset', { class: 'group', id: id || null }, h('legend', null, legend), content); }
   function stamp(status, big) {
     var map = { self: 'clock-dash', waiting: 'clock', confirmed: 'check', days_confirmed: 'check', payer_added: 'building', disputed: 'x', removed: 'trash' };
@@ -72,6 +81,13 @@
     return h('span', { class: 'stamp st-' + status + (big ? ' big' : '') }, icon(map[status] || 'clock'), h('span', null, label || t('st_' + status)));
   }
   function recStatusLabel(r) {
+    // The contractor sees his own records from his side: waiting for the worker, agreed, or said no.
+    if (S.prof && S.prof.kind === 'employer' && r.author === 'employer') {
+      var w = firstName(r.workerName) || t('person');
+      if (r.status === 'payer_added') return t('st_emp_waiting', { name: w });
+      if (r.status === 'confirmed') return t('st_emp_agreed', { name: w });
+      if (r.status === 'disputed') return t('st_emp_disputed', { name: w });
+    }
     if (r.status === 'disputed') {
       var a = lastAnswer(r);
       return a && a.side === 'worker' ? t('st_disputed_you') : t('st_disputed');
@@ -166,11 +182,16 @@
   }
   function queue(type, data, extra) { return SYNC.queue(S.prof, type, data, extra); }
 
-  // Saves a record on the phone at once and queues it for the server.
+  // Saves a record on the phone at once and queues it for the server. A record the server never took
+  // (localOnly) is sent as new again, since there is nothing on the server to edit; removing one only
+  // removes it from this phone.
   function saveRecordLocal(rec, op, base) {
     rec.pid = S.prof.id;
+    var wasLocal = !!rec.localOnly;
     delete rec.localError;
     delete rec.localOnly;
+    if (wasLocal && op === 'record.remove') return S.db.del('records', [S.prof.id, rec.id]).then(loadData);
+    if (wasLocal) op = 'record.create';
     return S.db.put('records', rec).then(function () {
       if (op === 'record.create') return queue(op, { id: rec.id, kind: rec.kind, data: rec.data });
       if (op === 'record.edit') return queue(op, { id: rec.id, data: rec.data }, { baseVersion: base });
@@ -193,8 +214,13 @@
     S.sync = st;
     renderChip();
   }
-  function onSynced(prof) {
+  function onSynced(prof, info) {
     if (!S.prof || prof.id !== S.prof.id) return;
+    info = info || {};
+    // Crew changes the server refused or changed are said out loud, never dropped quietly.
+    var crewFail = (info.failed || []).filter(function (f) { return /^(crew|member|attendance|crew_payment)/.test(f.op.type); })[0];
+    if (crewFail) KC.toast(t('not_saved') + ': ' + KC.errText({ code: crewFail.error.code, field: crewFail.error.field, extra: crewFail.error }));
+    else if (info.attFixed) KC.toast(t('att_fixed', { n: info.attFixed }));
     loadData().then(function () {
       var r = currentRoute();
       // Lists refresh in place; forms being filled in are left alone.
@@ -215,11 +241,13 @@
     S.el.back = h('a', { class: 'iconbtn back', href: '#/home', 'aria-label': t('back') }, icon('back'));
     S.el.title = h('h1', { class: 'title', tabindex: '-1' });
     S.el.langBtn = h('button', { type: 'button', class: 'langpick', onclick: langSheet });
-    S.el.chip = h('button', { type: 'button', class: 'syncchip', 'aria-live': 'polite', onclick: chipTap });
+    // Only an icon in the top bar, so the page title keeps its room. Words for a failure go in a banner.
+    S.el.chip = h('button', { type: 'button', class: 'syncchip', onclick: chipTap });
     S.el.top = h('header', { class: 'top' }, S.el.back, S.el.title, h('div', { class: 'spacer' }), S.el.chip, S.el.langBtn);
     S.el.demo = h('div', { class: 'demostrip' });
     S.el.banners = h('div', { class: 'banners' });
-    S.el.main = h('main', { id: 'main', class: 'screen' });
+    // The loading lines stay until the first screen is drawn.
+    S.el.main = h('main', { id: 'main', class: 'screen' }, h('div', { class: 'sk-wrap', 'aria-busy': 'true' }, h('div', { class: 'sk line' }), h('div', { class: 'sk block' }), h('p', { class: 'muted' }, t('loading'))));
     S.el.action = h('div', { class: 'actionbar' });
     S.el.nav = h('nav', { class: 'bottomnav', 'aria-label': t('nav_label') });
     S.el.toast = h('div', { id: 'toast', class: 'toast', role: 'status', 'aria-live': 'polite' });
@@ -245,10 +273,10 @@
     c.hidden = st === 'idle' || !S.prof;
     c.className = 'syncchip ' + st;
     KC.clear(c);
-    if (st === 'offline') c.appendChild(h('span', null, icon('cloud-off', 's'), t('sync_offline')));
-    else if (st === 'sending') c.appendChild(h('span', null, icon('cloud', 's'), t('sync_sending')));
-    else if (st === 'saved') c.appendChild(h('span', null, icon('check', 's'), t('sync_saved')));
-    else if (st === 'failed') c.appendChild(h('span', null, icon('alert', 's'), t('sync_failed')));
+    var map = { offline: ['cloud-off', 'sync_offline'], sending: ['cloud', 'sync_sending'], saved: ['check', 'sync_saved'], failed: ['alert', 'sync_failed'] };
+    var m = map[st];
+    if (m) { c.appendChild(icon(m[0], 's')); c.setAttribute('aria-label', t(m[1])); c.setAttribute('title', t(m[1])); }
+    if (S.el.banners) renderBanners();
   }
   function chipTap() {
     if (S.sync.name !== 'failed' && S.sync.name !== 'offline') return;
@@ -264,7 +292,7 @@
     if (!kind) return;
     var items = kind === 'worker'
       ? [['#/home', 'home', 'nav_home'], ['#/records', 'list', 'nav_records'], ['#/card', 'card', 'nav_card'], ['#/more', 'more', 'nav_more']]
-      : [['#/crews', 'crew', 'nav_crews'], ['#/more', 'more', 'nav_more']];
+      : [['#/crews', isHousehold() ? 'home' : 'crew', isHousehold() ? 'nav_workers' : 'nav_crews'], ['#/more', 'more', 'nav_more']];
     var path = currentRoute().path;
     items.forEach(function (it) {
       var active = ('#' + path).indexOf(it[0]) === 0 || (it[0] === '#/records' && /^\/r\//.test(path)) || (it[0] === '#/crews' && /^\/(crew|member)/.test(path));
@@ -290,6 +318,10 @@
     }
     var p = S.prof;
     if (!p) return;
+    if (S.sync.name === 'failed' && !p.signedOut) {
+      b.appendChild(h('div', { class: 'banner warn', role: 'alert' }, icon('alert'), h('p', null, t('sync_failed') + '. ' + (S.sync.reason || '')),
+        btn(t('try_now'), function () { SYNC.now(); }, 'small')));
+    }
     if (p.signedOut) {
       b.appendChild(h('div', { class: 'banner bad' }, icon('alert'), h('p', null, t('signed_out_banner')), linkBtn(t('restore_open'), '#/restore', 'small')));
     }
@@ -466,6 +498,8 @@
     [/^\/join\/([A-Za-z0-9-]+)$/, scrJoin, { open: true }],
     [/^\/claim(?:\/([A-Za-z0-9-]+))?$/, scrClaim, { open: true }],
     [/^\/recovery$/, scrRecovery, {}],
+    [/^\/install$/, scrInstall, {}],
+    [/^\/phones-check$/, scrPhonesCheck, {}],
     [/^\/print\/recovery$/, scrPrintRecovery, {}],
     [/^\/home$/, scrHome, { kind: 'worker' }],
     [/^\/add(?:\/([a-z0-9]+))?$/, scrAdd, { kind: 'worker' }],
@@ -536,7 +570,7 @@
     if (o.step === 'lang') {
       return { title: t('onb_title'), back: back, body: [
         h('p', { class: 'lead' }, t('onb_lang')),
-        KC.langRow(function (l) { KC.setLang(l); o.lang = l; o.step = o.kind === 'employer' ? 'details' : 'kind'; onbSave(); shell(); route(); }),
+        KC.langRow(function (l) { KC.setLang(l); o.lang = l; o.step = o.kind === 'employer' ? 'details' : 'kind'; onbSave(); shell(); route(); }, 'big'),
         h('p', { class: 'small muted' }, t('onb_lang_later')),
         h('p', null, h('a', { href: '#/restore' }, t('onb_have_record'))),
       ] };
@@ -561,7 +595,8 @@
         var phone = h('input', { id: 'f-phone', type: 'tel', inputmode: 'tel', maxlength: '15', autocomplete: 'tel', value: o.phone || '', oninput: function (e) { o.phone = e.target.value; onbSave(); } });
         body.push(field('f-phone', t('your_phone_optional'), phone, t('your_phone_help')));
       } else {
-        body.push(group(t('employer_type'), radios('et', ['contractor', 'household', 'shop', 'farm'].map(function (v) { return { value: v, label: t('type_' + v), icon: 'p-' + v }; }), o.employerType || 'contractor', function (v) { o.employerType = v; onbSave(); }, 'tiles2')));
+        // Nothing is picked for them: a household that taps Continue must not become a contractor.
+        body.push(group(t('employer_type'), radios('et', ['contractor', 'household', 'shop', 'farm'].map(function (v) { return { value: v, label: t('type_' + v), icon: 'p-' + v }; }), o.employerType || '', function (v) { o.employerType = v; onbSave(); }, 'tiles2'), 'f-etype'));
       }
       body.push(stepBack(o.kind === 'employer' && query.as === 'employer' ? 'lang' : 'kind'));
       return { title: t(o.kind === 'worker' ? 'onb_worker' : 'onb_employer'), body: body, main: btn(t('continue'), function () {
@@ -569,8 +604,8 @@
         if (n.length < 2) return setErr('f-name', t('err_name_short'));
         setErr('f-name', '');
         if (o.kind === 'worker' && !o.workType) { KC.toast(t('err_pick_work')); var f = q('#f-work input'); if (f) f.focus(); return; }
-        if (o.phone && !/^\+?[\d\s-]{8,15}$/.test(o.phone)) return setErr('f-phone', t('err_field_phone'));
-        if (o.kind === 'employer' && !o.employerType) o.employerType = 'contractor';
+        if (o.phone && !C.cleanPhone(o.phone)) return setErr('f-phone', t('err_field_phone'));
+        if (o.kind === 'employer' && !o.employerType) { KC.toast(t('err_pick_type')); var et = q('#f-etype input'); if (et) et.focus(); return; }
         o.step = 'pin'; onbSave(); route();
       }, 'main') };
     }
@@ -600,13 +635,13 @@
           return;
         }
         box.appendChild(h('p', { class: 'muted' }, t('onb_creating')));
-        var body2 = { kind: o.kind, name: o.name, lang: KC.lang(), pin: S.onbPin, workType: o.workType, workOther: o.workOther, employerType: o.employerType, phone: o.phone };
+        var body2 = { kind: o.kind, name: o.name, lang: KC.lang(), pin: S.onbPin, workType: o.workType, workOther: o.workOther, employerType: o.employerType, phone: o.phone, browserId: KC.browserId() };
         Promise.all([KC.api('/api/account', body2), newPinHash(S.onbPin)]).then(function (res) {
           var r = res[0];
           var prof = {
             id: r.person.id, kind: r.person.kind, name: r.person.name, lang: KC.lang(), token: r.token, deviceId: r.deviceId,
-            pinHash: res[1].pinHash, pinSalt: res[1].pinSalt, recovery: r.recoveryCode, recoveryPending: true,
-            settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now(),
+            pinHash: res[1].pinHash, pinSalt: res[1].pinSalt, recovery: r.recoveryCode, recoveryPending: true, recoveryAt: r.person.recoveryChangedAt || null,
+            settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now(), offerInstall: true,
           };
           S.onb = null; S.onbPin = null;
           localStorage.removeItem('kc_onb');
@@ -627,22 +662,65 @@
     return scrStart(query);
   }
 
+  function afterRecovery(p) {
+    if (p.otherPhones) return go('#/phones-check');
+    if (p.offerInstall && !isInstalled()) return go('#/install');
+    var pend = null;
+    try { pend = JSON.parse(localStorage.getItem('kc_pending') || 'null'); } catch (e) { pend = null; }
+    if (pend && p.kind === 'worker') { localStorage.removeItem('kc_pending'); return go(pend.type === 'join' ? '#/join/' + pend.code : '#/claim/' + pend.code); }
+    go(homeFor(p));
+  }
   function scrRecovery() {
     var p = S.prof;
     if (!p.recovery) { p.recoveryPending = false; saveProfile(p); return go(homeFor(p)); }
+    var digits = p.recovery.replace(/[^0-9A-Za-z]/g, '');
     return { title: t('recovery_title'), body: [
       h('p', null, t('recovery_help')),
-      h('p', { class: 'reccode mono', 'aria-label': p.recovery.split('').join(' ') }, p.recovery),
+      h('p', { class: 'reccode mono', 'aria-label': digits.split('').join(' ') }, p.recovery),
+      linkBtn(t('print'), '#/print/recovery', 'main', 'print'),
       h('p', { class: 'small' }, t('recovery_lost_both')),
-      linkBtn(t('print'), '#/print/recovery', '', 'print'),
+      h('section', { class: 'box' }, h('h2', null, t('recovery_trusted')), h('p', { class: 'small' }, t('recovery_trusted_help')),
+        h('a', { class: 'btn ghost', href: waLink('', t('recovery_trusted_msg', { name: p.name, code: p.recovery })), target: '_blank', rel: 'noopener' }, icon('whatsapp'), t('send_whatsapp'))),
     ], main: btn(t('recovery_wrote'), function () {
       p.recoveryPending = false;
-      saveProfile(p).then(function () {
-        var pend = null;
-        try { pend = JSON.parse(localStorage.getItem('kc_pending') || 'null'); } catch (e) { pend = null; }
-        if (pend && p.kind === 'worker') { localStorage.removeItem('kc_pending'); return go(pend.type === 'join' ? '#/join/' + pend.code : '#/claim/' + pend.code); }
-        go(homeFor(p));
-      });
+      saveProfile(p).then(function () { afterRecovery(p); });
+    }, 'main') };
+  }
+
+  // ---------- add to home screen ----------
+  var installEvent = null;
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installEvent = e; });
+  function isInstalled() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  function scrInstall() {
+    var p = S.prof;
+    var done = function () { p.offerInstall = false; saveProfile(p).then(function () { afterRecovery(p); }); };
+    var body = [h('p', { class: 'lead' }, t('install_help'))];
+    if (installEvent) {
+      body.push(btn(t('install_btn'), function () {
+        installEvent.prompt();
+        installEvent.userChoice.then(function () { installEvent = null; done(); }, done);
+      }, 'main', 'plus'));
+    } else {
+      body.push(h('figure', { class: 'install-pic' }, h('img', { src: '/img/install-steps.svg', alt: t('install_pic_alt'), width: '320', height: '200' }),
+        h('figcaption', null, t('install_steps'))));
+    }
+    return { title: t('install_title'), body: body, main: btn(t(installEvent ? 'install_later' : 'install_done'), done, installEvent ? 'ghost' : 'main') };
+  }
+
+  // ---------- after opening the record on a new phone ----------
+  function scrPhonesCheck() {
+    var p = S.prof;
+    var signOut = true;
+    return { title: t('phones'), body: [
+      h('p', { class: 'lead' }, t('phones_check_text', { n: p.otherPhones || 0 })),
+      h('div', { class: 'switch-row' }, h('label', { for: 'so-all' }, h('span', { class: 'sw-l' }, t('phones_signout_all')), h('span', { class: 'help' }, t('phones_signout_help'))),
+        h('input', { type: 'checkbox', role: 'switch', class: 'switch', id: 'so-all', checked: true, onchange: function (e) { signOut = e.target.checked; } })),
+    ], main: btn(t('continue'), function (e) {
+      var b = e.currentTarget;
+      var finish = function () { p.otherPhones = 0; saveProfile(p).then(function () { afterRecovery(p); }); };
+      if (!signOut) return finish();
+      b.disabled = true;
+      KC.api('/api/devices/signout-others', {}, p.token).then(function (r) { KC.toast(t('phones_signed_out', { n: r.signedOut })); finish(); }, function (er) { b.disabled = false; KC.toast(KC.errText(er)); });
     }, 'main') };
   }
 
@@ -744,7 +822,7 @@
         h('p', { class: 'due-s' }, t('from_people', { n: bal.people })));
       var ul = h('ul', { class: 'due-list' });
       top.slice(0, 3).forEach(function (pid) {
-        ul.appendChild(h('li', null, h('a', { href: '#/payer/' + pid }, h('span', null, payerName(pid)), h('span', { class: 'num' }, KC.money(bal.byPayer[pid].due)), icon('chev', 's'))));
+        ul.appendChild(h('li', null, h('a', { href: '#/payer/' + pid }, KC.nameEl(payerName(pid)), h('span', { class: 'num' }, KC.money(bal.byPayer[pid].due)), icon('chev', 's'))));
       });
       band.appendChild(ul);
       if (top.length > 3) band.appendChild(h('a', { href: '#/payers', class: 'see-all' }, t('see_all')));
@@ -787,8 +865,9 @@
         KC.speak(words.join('. '));
       }, 'ghost', 'speaker'));
     }
-    body.push(h('p', { class: 'center' }, h('a', { href: '#/payers' }, t('see_payers'))));
-    return { title: t('nav_home'), nav: 'worker', body: body, main: [linkBtn(t('add_work'), '#/add', 'main', 'plus'), h('a', { class: 'textbtn', href: '#/pay' }, t('add_payment'))] };
+    body.push(h('a', { class: 'blocklink', href: '#/payers' }, t('see_payers'), icon('chev', 's')));
+    // Both actions in one row, so the fixed bar takes less of a small screen.
+    return { title: t('nav_home'), nav: 'worker', body: body, main: h('div', { class: 'actrow' }, linkBtn(t('add_work'), '#/add', 'main', 'plus'), linkBtn(t('add_payment'), '#/pay', 'ghost', 'rupee')) };
   }
   function figure(label, value) { return h('div', { class: 'fig' }, h('dt', { class: 'fig-l' }, label), h('dd', { class: 'fig-v num' }, value)); }
 
@@ -805,7 +884,7 @@
     }
     return null;
   }
-  function payerPicker(f, onPick) {
+  function payerPicker(f, onPick, legend) {
     var wrap = h('div');
     var newBox = h('div', { class: 'stack newpayer' });
     var list = recentPayers().slice(0, 6);
@@ -817,7 +896,7 @@
     newBox.appendChild(group(t('payer_type_optional'), radios('ptype', ['contractor', 'household', 'shop', 'farm', 'other'].map(function (v) { return { value: v, label: t('type_' + v) }; }), f.newType || '', function (v) { f.newType = v; })));
     newBox.appendChild(field('f-pphone', t('payer_phone_optional'), phone, t('payer_phone_help')));
     newBox.hidden = f.payerId !== '_new';
-    wrap.appendChild(group(t('work_for'), radios('payer', opts, f.payerId, function (v) { f.payerId = v; newBox.hidden = v !== '_new'; if (v === '_new') name.focus(); onPick(v); }, 'payers'), 'f-payer'));
+    wrap.appendChild(group(legend || t('work_for'), radios('payer', opts, f.payerId, function (v) { f.payerId = v; newBox.hidden = v !== '_new'; if (v === '_new') name.focus(); onPick(v); }, 'payers'), 'f-payer'));
     wrap.appendChild(h('p', { class: 'err', id: 'f-payer-err', role: 'alert' }));
     wrap.appendChild(newBox);
     return wrap;
@@ -825,7 +904,7 @@
   function ensurePayer(f) {
     if (f.payerId !== '_new') return Promise.resolve(f.payerId);
     var id = newId('p');
-    var p = { pid: S.prof.id, id: id, name: f.newName.trim(), type: f.newType || 'other', phone: (f.newPhone || '').replace(/[\s-]/g, ''), place: '', createdAt: Date.now(), updatedAt: Date.now() };
+    var p = { pid: S.prof.id, id: id, name: f.newName.trim(), type: f.newType || 'other', phone: C.cleanPhone(f.newPhone) || '', place: '', createdAt: Date.now(), updatedAt: Date.now() };
     return S.db.put('payers', p).then(function () { return queue('payer.save', { id: id, name: p.name, type: p.type, phone: p.phone, place: '' }); }).then(function () { S.payers.push(p); return id; });
   }
   function checkNewPayer(f) {
@@ -833,7 +912,7 @@
     setErr('f-payer', '');
     if (f.payerId === '_new') {
       if (!(f.newName || '').trim()) { setErr('f-pname', t('err_payer_name')); return false; }
-      if (f.newPhone && !/^\+?[\d\s-]{8,15}$/.test(f.newPhone)) { setErr('f-pphone', t('err_field_phone')); return false; }
+      if (f.newPhone && !C.cleanPhone(f.newPhone)) { setErr('f-pphone', t('err_field_phone')); return false; }
     }
     return true;
   }
@@ -855,9 +934,23 @@
       from: d.date_from || tdy, to: d.date_to || tdy, unit: d.unit || 'day', qty: d.qty || 1, rate: d.rate ? String(d.rate / 100) : '',
       money: rec ? (d.paid === 0 ? 'none' : d.paid >= d.earned ? 'full' : 'part') : 'none', paidStr: d.paid ? String(d.paid / 100) : '', method: d.method || 'cash',
       place: d.place || '', note: d.note || '', rateTouched: !!rec,
+      leave: d.leave ? String(d.leave) : '', otHours: d.ot_hours ? String(d.ot_hours) : '', otRate: d.ot_rate ? String(d.ot_rate / 100) : '', otOpen: !!d.ot_hours,
     };
     var earnedOut = h('output', { class: 'earned num', 'aria-live': 'polite', for: 'f-qty f-rate' });
     var qtyIn = h('input', { id: 'f-qty', type: 'text', inputmode: 'decimal', value: String(f.qty), oninput: function (e) { f.qty = e.target.value; update(); } });
+    var leaveIn = h('input', { id: 'f-leave', type: 'text', inputmode: 'numeric', maxlength: '3', value: f.leave, oninput: function (e) { f.leave = e.target.value; update(); } });
+    var leaveBox = field('f-leave', t('leave_days'), leaveIn, t('leave_help'));
+    var otHoursIn = h('input', { id: 'f-othours', type: 'text', inputmode: 'decimal', maxlength: '5', value: f.otHours, oninput: function (e) { f.otHours = e.target.value; update(); } });
+    var otRateIn = h('input', { id: 'f-otrate', type: 'text', inputmode: 'numeric', maxlength: '7', value: f.otRate, oninput: function (e) { f.otRate = e.target.value; f.otRateTouched = true; update(); } });
+    var otFields = h('div', { class: 'row two' }, field('f-othours', t('ot_hours'), otHoursIn), field('f-otrate', t('ot_rate'), h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), otRateIn)));
+    otFields.hidden = !f.otOpen;
+    var otToggle = h('button', { type: 'button', class: 'linkbtn', 'aria-expanded': f.otOpen ? 'true' : 'false', onclick: function () {
+      f.otOpen = !f.otOpen; otFields.hidden = !f.otOpen; otToggle.setAttribute('aria-expanded', f.otOpen ? 'true' : 'false');
+      if (f.otOpen && !f.otRate && !isNaN(rateP()) && rateP() > 0) { f.otRate = String(Math.round(rateP() / 8) / 100); otRateIn.value = f.otRate; }
+      if (f.otOpen) otHoursIn.focus();
+      update();
+    } }, icon('plus', 's'), t('ot_add'));
+    var otBox = h('div', { class: 'otbox' }, otToggle, otFields);
     var rateIn = h('input', { id: 'f-rate', type: 'text', inputmode: 'numeric', maxlength: '9', value: f.rate, oninput: function (e) { f.rate = e.target.value; f.rateTouched = true; update(); } });
     var paidIn = h('input', { id: 'f-paid', type: 'text', inputmode: 'numeric', maxlength: '9', value: f.paidStr, oninput: function (e) { f.paidStr = e.target.value; } });
     var placeIn = h('input', { id: 'f-place', type: 'text', maxlength: '60', value: f.place, oninput: function (e) { f.place = e.target.value; } });
@@ -875,7 +968,7 @@
     var qtyLabel = h('label', { for: 'f-qty' });
     var qtyField = h('div', { class: 'field' }, qtyLabel, stepper, h('p', { class: 'err', id: 'f-qty-err', role: 'alert' }));
     var partBox = field('f-paid', t('how_much_got'), h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), paidIn));
-    var methodBox = group(t('paid_how'), radios('method', [{ value: 'cash', label: t('method_cash') }, { value: 'upi', label: t('method_upi') }], f.method, function (v) { f.method = v; }));
+    var methodBox = group(t('paid_how'), radios('method', [{ value: 'cash', label: t('method_cash'), icon: 'm-cash' }, { value: 'upi', label: t('method_upi'), icon: 'm-upi' }], f.method, function (v) { f.method = v; }, 'tiles2'));
     var workShow = h('div', { class: 'row between' });
     var workGrid = h('div');
     workGrid.hidden = true;
@@ -897,7 +990,7 @@
       qtyIn.value = String(f.qty);
     }
     function step(dlt) {
-      var v = Number(String(f.qty).replace(',', '.')) || 0;
+      var v = C.toNumber(f.qty) || 0;
       v = Math.max(0.5, Math.round((v + dlt) * 2) / 2);
       f.qty = v;
       qtyIn.value = String(v);
@@ -909,13 +1002,21 @@
       return [f.from, f.to];
     }
     function rateP() { return C.toPaise(f.rate === '' ? '0' : f.rate); }
+    function preview() {
+      var dt = dates();
+      var data = { payer_id: 'p' + 'a'.repeat(15), work_type: f.workType, work_other: f.workOther, date_from: dt[0], date_to: dt[1], unit: f.unit, qty: f.unit === 'job' ? 1 : C.toNumber(f.qty), rate: rateP(), paid: 0 };
+      if (f.unit === 'month' && f.leave !== '') data.leave = C.toNumber(f.leave);
+      if (f.unit === 'day' && f.otOpen && f.otHours !== '') { data.ot_hours = C.toNumber(f.otHours); data.ot_rate = C.toPaise(f.otRate || 'x'); }
+      return data;
+    }
     function update() {
-      rateLabel.textContent = t(f.unit === 'hour' ? 'rate_hour' : f.unit === 'job' ? 'rate_job' : 'rate_day');
-      qtyLabel.textContent = t(f.unit === 'hour' ? 'how_many_hours' : 'how_many_days');
+      rateLabel.textContent = t(f.unit === 'hour' ? 'rate_hour' : f.unit === 'job' ? 'rate_job' : f.unit === 'month' ? 'rate_month' : 'rate_day');
+      qtyLabel.textContent = t(f.unit === 'hour' ? 'how_many_hours' : f.unit === 'month' ? 'how_many_months' : 'how_many_days');
       qtyField.hidden = f.unit === 'job';
-      var rp = rateP();
-      var qn = Number(String(f.qty).replace(',', '.'));
-      earnedOut.textContent = isNaN(rp) || (f.unit !== 'job' && isNaN(qn)) ? '' : KC.money(C.earned(f.unit, qn || 0, rp));
+      leaveBox.hidden = f.unit !== 'month';
+      otBox.hidden = f.unit !== 'day';
+      var res = C.checkRecord('work', preview(), tdy);
+      earnedOut.textContent = res.ok ? KC.money(res.data.earned) : (isNaN(rateP()) ? '' : KC.money(C.earned(f.unit, C.toNumber(f.qty) || 0, rateP())));
       partBox.hidden = f.money !== 'part';
       methodBox.hidden = f.money === 'none';
     }
@@ -933,15 +1034,17 @@
     var body = [
       payerPicker(f, prefill),
       group(t('work'), h('div', null, workShow, workGrid)),
-      group(t('when'), h('div', null, radios('when', [{ value: 'today', label: t('today') }, { value: 'yesterday', label: t('yesterday') }, { value: 'pick', label: t('pick_dates') }], f.when, function (v) { f.when = v; pickBox.hidden = v !== 'pick'; autoQty(); update(); }), pickBox)),
-      group(t('how_long'), h('div', null, radios('unit', [{ value: 'day', label: t('unit_day') }, { value: 'hour', label: t('unit_hour') }, { value: 'job', label: t('unit_job') }], f.unit, function (v) {
+      group(t('when'), h('div', null, radios('when', [{ value: 'today', label: t('today'), icon: 'd-today' }, { value: 'yesterday', label: t('yesterday'), icon: 'd-yesterday' }, { value: 'pick', label: t('pick_dates'), icon: 'd-pick' }], f.when, function (v) { f.when = v; pickBox.hidden = v !== 'pick'; autoQty(); update(); }, 'tiles3'), pickBox)),
+      group(t('how_long'), h('div', null, radios('unit', [{ value: 'day', label: t('unit_day'), icon: 'u-day' }, { value: 'hour', label: t('unit_hour'), icon: 'u-hour' }, { value: 'month', label: t('unit_month'), icon: 'u-month' }, { value: 'job', label: t('unit_job'), icon: 'u-job' }], f.unit, function (v) {
         f.unit = v;
+        if (v === 'month' && !rec && f.when !== 'pick') { f.when = 'pick'; f.from = tdy.slice(0, 8) + '01'; f.to = tdy; fromIn.value = f.from; toIn.value = f.to; pickBox.hidden = false; var wp = q('#when-pick'); if (wp) wp.checked = true; markChip('when', 'pick'); }
         if (!f.rateTouched && f.payerId) { var l = lastFor(f.payerId, v); f.rate = l ? String(l.rate / 100) : ''; rateIn.value = f.rate; }
+        if (v === 'month') { f.qty = 1; qtyIn.value = '1'; }
         update();
-      }), qtyField)),
+      }, 'tiles4'), qtyField, leaveBox, otBox)),
       h('div', { class: 'field' }, rateLabel, h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), rateIn), h('p', { class: 'err', id: 'f-rate-err', role: 'alert' })),
       h('div', { class: 'earned-box' }, h('span', { class: 'fig-l' }, t('earned')), earnedOut),
-      group(t('money'), h('div', null, radios('money', [{ value: 'full', label: t('paid_full') }, { value: 'part', label: t('paid_part') }, { value: 'none', label: t('paid_none') }], f.money, function (v) { f.money = v; update(); if (v === 'part') paidIn.focus(); }), partBox, methodBox)),
+      group(t('money'), h('div', null, radios('money', [{ value: 'full', label: t('paid_full'), icon: 'm-full' }, { value: 'part', label: t('paid_part'), icon: 'm-part' }, { value: 'none', label: t('paid_none'), icon: 'm-none' }], f.money, function (v) { f.money = v; update(); if (v === 'part') paidIn.focus(); }, 'tiles3'), partBox, methodBox)),
       field('f-place', t('place_optional'), placeIn),
       field('f-note', t('note_optional'), noteIn, null, KC.micButton(noteIn)),
     ];
@@ -954,22 +1057,27 @@
       if (!checkNewPayer(f)) return;
       var dt = dates();
       var rp = rateP();
-      var qn = Number(String(f.qty).replace(',', '.'));
+      var qn = C.toNumber(f.qty);
       if (isNaN(rp)) return setErr('f-rate', t('err_r_number'));
       if (f.unit !== 'job' && (isNaN(qn) || qn <= 0)) return setErr('f-qty', t('err_r_zero'));
-      var earned = C.earned(f.unit, qn || 1, rp);
+      var data = preview();
+      data.payer_id = f.payerId === '_new' ? 'p' + 'a'.repeat(15) : f.payerId;
+      if (data.leave !== undefined && isNaN(data.leave)) return setErr('f-leave', t('err_r_number'));
+      if (data.ot_hours !== undefined && (isNaN(data.ot_hours) || isNaN(data.ot_rate))) return setErr(isNaN(data.ot_hours) ? 'f-othours' : 'f-otrate', t('err_r_number'));
+      var pre = C.checkRecord('work', data, tdy);
+      var earned = pre.ok ? pre.data.earned : C.earned(f.unit, qn || 1, rp);
       var paid = f.money === 'full' ? earned : f.money === 'part' ? C.toPaise(f.paidStr || 'x') : 0;
       if (f.money === 'part' && (isNaN(paid) || paid <= 0)) return setErr('f-paid', t('err_part_amount'));
-      var data = { payer_id: f.payerId === '_new' ? 'p' + 'a'.repeat(15) : f.payerId, work_type: f.workType, work_other: f.workOther, date_from: dt[0], date_to: dt[1], unit: f.unit, qty: f.unit === 'job' ? 1 : qn, rate: rp, paid: paid, method: f.method, place: f.place, note: f.note };
+      data.paid = paid; data.method = f.method; data.place = f.place; data.note = f.note;
       var res = C.checkRecord('work', data, tdy);
       if (!res.ok) {
-        var map = { date_from: f.when === 'pick' ? 'f-from' : 'f-from', date_to: 'f-to', qty: 'f-qty', rate: 'f-rate', paid: f.money === 'part' ? 'f-paid' : 'f-rate', note: 'f-note', place: 'f-place', work_other: 'f-wother' };
-        if ((res.field === 'date_from' || res.field === 'date_to') && f.when !== 'pick') { f.when = 'pick'; pickBox.hidden = false; q('#when-pick').checked = true; }
+        var map = { date_from: f.when === 'pick' ? 'f-from' : 'f-from', date_to: 'f-to', qty: 'f-qty', rate: 'f-rate', paid: f.money === 'part' ? 'f-paid' : 'f-rate', note: 'f-note', place: 'f-place', work_other: 'f-wother', leave: 'f-leave', ot_hours: 'f-othours', ot_rate: 'f-otrate' };
+        if ((res.field === 'date_from' || res.field === 'date_to') && f.when !== 'pick') { f.when = 'pick'; pickBox.hidden = false; q('#when-pick').checked = true; markChip('when', 'pick'); }
         return setErr(map[res.field] || 'f-rate', errFor(res.field, res.reason));
       }
-      ['f-qty', 'f-rate', 'f-paid', 'f-from', 'f-to'].forEach(function (id) { setErr(id, ''); });
+      ['f-qty', 'f-rate', 'f-paid', 'f-from', 'f-to', 'f-leave', 'f-othours', 'f-otrate'].forEach(function (id) { setErr(id, ''); });
       if (!skipWarn && f.payerId !== '_new') {
-        var dup = C.findDuplicate(S.recs, f.payerId, dt[0], dt[1], rec && rec.id);
+        var dup = C.findDuplicate(S.recs, f.payerId, dt[0], dt[1], rec && rec.id, f.unit);
         if (dup) {
           return dupSheet(t('warn_dup', { name: payerName(f.payerId), date: KC.rangeText(dup.data.date_from, dup.data.date_to) }), dup, function () { save(true); });
         }
@@ -981,7 +1089,7 @@
           var load = C.dayLoad(S.recs, dd, rec && rec.id);
           if (load.days + per > 1.5) {
             var other = load.records[0];
-            return dupSheet(t('warn_busy', { days: C.qtyText(Math.round(load.days * 2) / 2), date: KC.dateText(dd), name: payerName(other.payerId) }), null, function () { save(true); });
+            return dupSheet(t('warn_busy', { days: KC.qtyText('day', Math.round(load.days * 2) / 2), date: KC.dateText(dd), name: payerName(other.payerId) }), null, function () { save(true); });
           }
         }
       }
@@ -1032,7 +1140,10 @@
     var d = rec ? rec.data : {};
     var tdy = today();
     var f = { payerId: rec ? rec.payerId : (query.payer || ''), date: d.date_from || tdy, amount: d.amount ? String(d.amount / 100) : '', method: d.method || 'cash', kind: d.pay_kind || 'payment', note: d.note || '' };
+    f.when = f.date === tdy ? 'today' : f.date === C.addDays(tdy, -1) ? 'yesterday' : 'pick';
     var dateIn = h('input', { id: 'f-date', type: 'date', value: f.date, max: C.addDays(tdy, 1), min: '2000-01-01', onchange: function (e) { f.date = e.target.value; } });
+    var dateBox = field('f-date', t('date'), dateIn);
+    dateBox.hidden = f.when !== 'pick';
     var amtIn = h('input', { id: 'f-amount', type: 'text', inputmode: 'numeric', maxlength: '9', value: f.amount, oninput: function (e) { f.amount = e.target.value; } });
     var noteIn = h('textarea', { id: 'f-note', maxlength: '500', rows: '2', oninput: function (e) { f.note = e.target.value; } });
     noteIn.value = f.note;
@@ -1041,7 +1152,8 @@
       if (saving || !checkNewPayer(f)) return;
       var amt = C.toPaise(f.amount || 'x');
       if (isNaN(amt) || amt < 100) return setErr('f-amount', t('err_amount'));
-      var data = { payer_id: f.payerId === '_new' ? 'p' + 'a'.repeat(15) : f.payerId, date_from: f.date, amount: amt, method: f.method, pay_kind: f.kind, note: f.note };
+      var day = f.when === 'today' ? tdy : f.when === 'yesterday' ? C.addDays(tdy, -1) : f.date;
+      var data = { payer_id: f.payerId === '_new' ? 'p' + 'a'.repeat(15) : f.payerId, date_from: day, amount: amt, method: f.method, pay_kind: f.kind, note: f.note };
       var res = C.checkRecord('payment', data, tdy);
       if (!res.ok) return setErr(res.field === 'amount' ? 'f-amount' : res.field === 'note' ? 'f-note' : 'f-date', errFor(res.field, res.reason));
       saving = true; saveBtn.disabled = true;
@@ -1057,10 +1169,10 @@
       }).catch(function (e) { saving = false; saveBtn.disabled = false; KC.toast(KC.errText(e)); });
     }, 'main', 'check');
     return { title: rec ? t('edit_payment') : t('add_payment'), back: rec ? '#/r/' + rec.id : '#/home', cls: 'form', body: [
-      payerPicker(f, function () {}),
-      field('f-date', t('date'), dateIn),
+      payerPicker(f, function () {}, t('who_paid')),
+      group(t('when'), h('div', null, radios('when', [{ value: 'today', label: t('today'), icon: 'd-today' }, { value: 'yesterday', label: t('yesterday'), icon: 'd-yesterday' }, { value: 'pick', label: t('pick_date'), icon: 'd-pick' }], f.when, function (v) { f.when = v; dateBox.hidden = v !== 'pick'; }, 'tiles3'), dateBox)),
       field('f-amount', t('amount'), h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), amtIn)),
-      group(t('paid_how'), radios('method', [{ value: 'cash', label: t('method_cash') }, { value: 'upi', label: t('method_upi') }], f.method, function (v) { f.method = v; })),
+      group(t('paid_how'), radios('method', [{ value: 'cash', label: t('method_cash'), icon: 'm-cash' }, { value: 'upi', label: t('method_upi'), icon: 'm-upi' }], f.method, function (v) { f.method = v; }, 'tiles2')),
       group(t('payment_kind'), radios('pkind', [{ value: 'advance', label: t('pk_advance') }, { value: 'payment', label: t('pk_payment') }], f.kind, function (v) { f.kind = v; })),
       field('f-note', t('note_optional'), noteIn, null, KC.micButton(noteIn)),
     ], main: saveBtn };
@@ -1073,7 +1185,7 @@
     var amount = r.kind === 'work' ? KC.money(d.earned) : KC.money(d.amount);
     return h('li', null, h('a', { href: '#/r/' + r.id, class: 'recrow' },
       h('span', { class: 'rr-date' }, KC.rangeText(d.date_from, d.date_to)),
-      h('span', { class: 'rr-main' }, icon(r.kind === 'work' ? 'w-' + (d.work_type || 'other') : 'rupee', 's'), h('span', { class: 'rr-who' }, S.prof.kind === 'employer' ? (r.workerName || '') : payerName(r.payerId)), h('span', { class: 'rr-what' }, what)),
+      h('span', { class: 'rr-main' }, icon(r.kind === 'work' ? 'w-' + (d.work_type || 'other') : 'rupee', 's'), KC.nameEl(S.prof.kind === 'employer' ? (r.workerName || '') : payerName(r.payerId), 'span', 'rr-who'), h('span', { class: 'rr-what' }, what)),
       h('span', { class: 'rr-amt num' }, amount),
       h('span', { class: 'rr-st' }, stampFor(r), r.localError ? h('span', { class: 'stamp st-disputed' }, icon('alert'), t('not_saved')) : null)));
   }
@@ -1131,19 +1243,22 @@
     if (fieldName === 'work_type') return t('work_' + v);
     if (fieldName === 'method') return t('method_' + v);
     if (fieldName === 'pay_kind') return t('pk_' + v);
-    if (fieldName === 'qty') return C.qtyText(v);
+    if (fieldName === 'qty' || fieldName === 'ot_hours') return C.qtyText(v);
+    if (fieldName === 'ot_rate') return KC.money(v);
     return String(v);
   }
   function detailRows(r) {
     var d = r.data;
     var rows = [];
     var add = function (label, val) { rows.push(figure(label, val)); };
-    if (S.prof.kind === 'worker') add(t('work_for'), payerName(r.payerId)); else add(t('person'), r.workerName || '');
+    if (S.prof.kind === 'worker') add(r.kind === 'payment' ? t('who_paid') : t('work_for'), payerName(r.payerId)); else add(t('person'), r.workerName || '');
     if (r.kind === 'work') {
       add(t('work'), KC.workText(d.work_type, d.work_other));
       add(t('dates'), KC.rangeText(d.date_from, d.date_to));
       add(t('how_long'), KC.qtyText(d.unit, d.qty));
-      if (d.unit !== 'job') add(t(d.unit === 'hour' ? 'rate_hour' : 'rate_day'), KC.money(d.rate));
+      if (d.unit !== 'job') add(t(d.unit === 'hour' ? 'rate_hour' : d.unit === 'month' ? 'rate_month' : 'rate_day'), KC.money(d.rate));
+      if (d.leave) add(t('leave_days'), String(d.leave));
+      if (d.ot_hours) add(t('ot_short'), t('ot_line', { hours: KC.qtyText('hour', d.ot_hours), rate: KC.money(d.ot_rate) }));
       add(t('earned'), KC.money(d.earned));
       add(t('received'), KC.money(d.paid) + (d.paid ? ' (' + t('method_' + (d.method || 'cash')) + ')' : ''));
       add(t('due'), KC.money(Math.max(0, d.earned - d.paid)));
@@ -1165,10 +1280,18 @@
       case 'days_confirmed': return t('mean_days_confirmed', { name: who });
       case 'waiting': return t('mean_waiting', { name: who, date: r.ask ? KC.timeText(r.ask.at).split(',')[0] : '' });
       case 'payer_added': return S.prof.kind === 'worker' ? t('mean_payer_added', { name: who }) : t('mean_shared_waiting', { name: who });
-      case 'disputed': return a && a.side === 'worker' ? (S.prof.kind === 'worker' ? t('mean_disputed_you') : t('mean_disputed_worker', { name: who, reason: t('wreason_' + (a.reason || 'other')) })) : t('mean_disputed', { name: (a && a.payerName) || who, reason: a && a.reason ? t('reason_' + a.reason) : '' });
+      case 'disputed': return a && a.side === 'worker' ? (S.prof.kind === 'worker' ? t('mean_disputed_you') : t('mean_disputed_worker', { name: who, reason: t('wreason_' + (a.reason || 'other')) })) : t('mean_disputed', { name: (a && a.payerName) || who, reason: a && a.reason ? t('reason_' + a.reason) : '' }) + fixText(a);
       case 'removed': return t('mean_removed');
       default: return t('mean_self');
     }
+  }
+  // "Days should be 5" when the payer gave the right number with their answer.
+  function fixText(a) {
+    if (!a || a.fix === null || a.fix === undefined || !a.reason) return '';
+    if (a.reason === 'days') return ' \u00b7 ' + t('fix_days', { value: KC.qtyText('day', a.fix) });
+    if (a.reason === 'rate') return ' \u00b7 ' + t('fix_rate', { value: KC.money(a.fix) });
+    if (a.reason === 'payment') return ' \u00b7 ' + t('fix_payment', { value: KC.money(a.fix) });
+    return '';
   }
   function historySection(r) {
     var items = [];
@@ -1190,7 +1313,7 @@
     });
     (r.answers || []).forEach(function (a) {
       var who = a.side === 'payer' ? (a.payerName || payerName(r.payerId)) : (S.prof.kind === 'worker' ? t('by_you') : (r.workerName || ''));
-      var txt = a.answer === 'yes' ? t('ans_yes') : a.answer === 'days_only' ? t('ans_days_only') : t('ans_no') + (a.reason ? ': ' + t((a.side === 'worker' ? 'wreason_' : 'reason_') + a.reason) : '');
+      var txt = a.answer === 'yes' ? t('ans_yes') : a.answer === 'days_only' ? t('ans_days_only') : t('ans_no') + (a.reason ? ': ' + t((a.side === 'worker' ? 'wreason_' : 'reason_') + a.reason) : '') + fixText(a);
       items.push({ at: a.at, node: h('li', { class: 'h-ans' },
         h('p', { class: 'h-top' }, h('strong', null, KC.timeText(a.at)), ' \u00b7 ', who),
         h('p', null, txt, a.note ? ' \u201c' + a.note + '\u201d' : ''),
@@ -1235,8 +1358,17 @@
     var isWorker = S.prof.kind === 'worker';
     var mineToEdit = (isWorker && r.author === 'worker') || (!isWorker && r.author === 'employer');
     var body = [h('div', { class: 'rec-head' }, stampFor(r, true), h('p', null, meaning(r)))];
-    if (r.localError) body.push(h('p', { class: 'note bad' }, icon('alert'), t('not_saved') + ': ' + KC.errText({ code: r.localError.code, field: r.localError.field, extra: {} })));
-    if (r.conflictVersion && isWorker) body.push(conflictView(r));
+    if (r.flagged && isWorker && r.status === 'confirmed') body.push(h('p', { class: 'note' }, icon('alert'), t('flagged_note')));
+    if (r.localError) {
+      // When the payer itself was not saved, show the payer's own problem and a way to fix it.
+      var py = r.localError.field === 'payer_id' ? findPayer(r.payerId) : null;
+      var why = py && py.localError ? KC.errText({ code: py.localError.code, field: py.localError.field, extra: py.localError }) : KC.errText({ code: r.localError.code, field: r.localError.field, extra: r.localError });
+      var box = h('div', { class: 'note bad' }, icon('alert'), h('div', null, h('p', null, t('not_saved') + ': ' + why),
+        py && py.localError ? btn(t('fix_payer', { name: py.name }), function () { payerEditSheet(py); }, 'small') : null,
+        r.localOnly && !(py && py.localError) ? btn(t('try_again'), function () { saveRecordLocal(r, 'record.create').then(function () { SYNC.now(); route(); }); }, 'small') : null));
+      body.push(box);
+    }
+    if (r.conflictVersion && mineToEdit) body.push(conflictView(r));
     if (isWorker && r.author === 'employer' && r.status === 'payer_added') {
       var answeredOld = (r.answers || []).filter(function (a) { return a.side === 'worker' && a.v < r.version; }).pop();
       if (answeredOld) {
@@ -1325,7 +1457,8 @@
       var d = r.data;
       if (r.kind === 'work') {
         earned += d.earned; paid += d.paid;
-        lines.push(t('msg_work', { qty: KC.qtyText(d.unit, d.qty, L), dates: KC.rangeText(d.date_from, d.date_to, L), rate: KC.money(d.rate), earned: KC.money(d.earned), paid: KC.money(d.paid), due: KC.money(Math.max(0, d.earned - d.paid)) }, L));
+        var rateWords = d.unit === 'job' ? t('msg_rate_job', null, L) : t(d.unit === 'hour' ? 'msg_rate_hour' : d.unit === 'month' ? 'msg_rate_month' : 'msg_rate_day', { rate: KC.money(d.rate) }, L);
+        lines.push(t('msg_work', { qty: KC.qtyText(d.unit, d.qty, L), dates: KC.rangeText(d.date_from, d.date_to, L), rate: rateWords, earned: KC.money(d.earned), paid: KC.money(d.paid), due: KC.money(Math.max(0, d.earned - d.paid)) }, L));
       } else {
         paid += d.amount;
         lines.push(t('msg_payment', { amount: KC.money(d.amount), date: KC.dateText(d.date_from, L) }, L));
@@ -1362,8 +1495,16 @@
       body.appendChild(group(t('message_language'), radios('mlang', ['hi', 'gu', 'mr', 'en'].map(function (l) { return { value: l, label: t('lang_name_' + l) }; }), lang, function (v) { lang = v; draw(); })));
       body.appendChild(msgBox);
       draw();
+      var inflight = null;
+      var btns = [];
+      function busy(on) {
+        btns.forEach(function (b) { b.disabled = on; });
+        working.hidden = !on;
+      }
       function getLink() {
         if (url) return Promise.resolve(url);
+        // A second tap while the link is being made waits for the same link.
+        if (inflight) return inflight;
         if (!navigator.onLine) {
           var qd = JSON.parse(localStorage.getItem('kc_askq') || '[]');
           qd.push({ pid: S.prof.id, payerId: payer.id, recordIds: list.map(function (r) { return r.id; }), lang: lang });
@@ -1371,16 +1512,30 @@
           err.textContent = t('ask_offline');
           return Promise.reject(null);
         }
-        return SYNC.now().then(function () {
+        err.textContent = '';
+        busy(true);
+        inflight = SYNC.now().then(function () {
           return KC.api('/api/confirm/ask', { payerId: payer.id, recordIds: list.map(function (r) { return r.id; }), lang: lang }, S.prof.token);
         }).then(function (res) {
           url = res.url;
+          inflight = null;
+          busy(false);
           draw();
           list.forEach(function (r) { r.ask = { requestId: res.requestId, at: Date.now(), url: url }; r.status = 'waiting'; r.asks = (r.asks || 0) + 1; r.lastAskAt = Date.now(); r.pid = S.prof.id; S.db.put('records', r); });
           SYNC.schedule(500);
           return url;
-        }, function (e) { err.textContent = KC.errText(e); throw null; });
+        }, function (e) {
+          inflight = null;
+          busy(false);
+          err.textContent = KC.errText(e);
+          err.scrollIntoView({ block: 'nearest' });
+          throw null;
+        });
+        return inflight;
       }
+      var working = h('p', { class: 'note', role: 'status', hidden: true }, h('span', { class: 'spin', 'aria-hidden': 'true' }), t('making_link'));
+      body.appendChild(err);
+      body.appendChild(working);
       body.appendChild(h('div', { class: 'stack' },
         btn(t('send_whatsapp'), function () {
           getLink().then(function (u) {
@@ -1396,7 +1551,7 @@
         btn(t('show_qr'), function () {
           getLink().then(function (u) { KC.clear(qrBox); qrBox.appendChild(KC.qrNode(u, t('qr_for_payer'))); qrBox.appendChild(h('p', { class: 'small center' }, t('qr_for_payer'))); }).catch(function () {});
         }, 'ghost', 'qr')));
-      body.appendChild(err);
+      btns = Array.prototype.slice.call(body.querySelectorAll('.stack .btn'));
       body.appendChild(qrBox);
     }, { onClose: function () { route(true); } });
   }
@@ -1425,7 +1580,7 @@
     return { title: t('payers'), back: '#/home', nav: 'worker', body: [h('ul', { class: 'ruled' }, list.map(function (p) {
       var b = bal.byPayer[p.id] || { due: 0, unconfirmed: 0 };
       return h('li', null, h('a', { class: 'recrow', href: '#/payer/' + p.id },
-        h('span', { class: 'rr-main' }, icon('p-' + (p.type || 'other'), 's'), h('span', { class: 'rr-who' }, p.name), b.unconfirmed ? h('span', { class: 'rr-what' }, t('n_not_confirmed', { n: b.unconfirmed })) : null),
+        h('span', { class: 'rr-main' }, icon('p-' + (p.type || 'other'), 's'), KC.nameEl(p.name, 'span', 'rr-who'), b.unconfirmed ? h('span', { class: 'rr-what' }, t('n_not_confirmed', { n: b.unconfirmed })) : null, p.localError ? h('span', { class: 'stamp st-disputed' }, icon('alert'), t('not_saved')) : null),
         h('span', { class: 'rr-amt num' }, b.due < 0 ? t('advance_short', { amount: KC.money(-b.due) }) : KC.money(b.due))));
     }))] };
   }
@@ -1441,6 +1596,7 @@
       b.due < 0 ? h('p', { class: 'note' }, t('advance_not_worked', { amount: KC.money(-b.due) })) : null,
       b.disputed ? h('p', { class: 'note bad' }, t('disputed_amount', { amount: KC.money(b.disputed), name: firstName(p.name) })) : null,
       p.linksStopped ? h('p', { class: 'note' }, t('links_stopped', { name: p.name })) : null,
+      p.localError ? h('p', { class: 'note bad' }, icon('alert'), t('not_saved') + ': ' + KC.errText({ code: p.localError.code, field: p.localError.field, extra: p.localError })) : null,
       h('div', { class: 'row wrap' }, btn(t('edit'), function () { payerEditSheet(p); }, 'ghost', 'edit'), linkBtn(t('add_work'), '#/add?payer=' + id, 'ghost', 'plus'), linkBtn(t('add_payment'), '#/pay?payer=' + id, 'ghost', 'rupee')),
       recs.length ? h('ul', { class: 'ruled recs' }, recs.filter(function (r) { return r.status !== 'removed'; }).map(recRow)) : h('p', { class: 'muted' }, t('records_empty')),
     ];
@@ -1460,9 +1616,15 @@
       body.appendChild(field('e-place', t('place_optional'), place));
       body.appendChild(btn(t('save'), function () {
         if (!f.name.trim()) return setErr('e-name', t('err_payer_name'));
-        if (f.phone && !/^\+?[\d\s-]{8,15}$/.test(f.phone)) return setErr('e-phone', t('err_field_phone'));
-        p.name = f.name.trim(); p.type = f.type; p.phone = f.phone.replace(/[\s-]/g, ''); p.place = f.place.trim(); p.updatedAt = Date.now(); p.pid = S.prof.id;
-        S.db.put('payers', p).then(function () { return queue('payer.save', { id: p.id, name: p.name, type: p.type, phone: p.phone, place: p.place }); }).then(loadData).then(function () { close(); KC.toast(t('saved')); route(); });
+        if (f.phone && !C.cleanPhone(f.phone)) return setErr('e-phone', t('err_field_phone'));
+        p.name = f.name.trim(); p.type = f.type; p.phone = C.cleanPhone(f.phone) || ''; p.place = f.place.trim(); p.updatedAt = Date.now(); p.pid = S.prof.id;
+        var hadError = !!p.localError;
+        delete p.localError;
+        S.db.put('payers', p).then(function () { return queue('payer.save', { id: p.id, name: p.name, type: p.type, phone: p.phone, place: p.place }); }).then(function () {
+          // Records that failed only because this payer was not saved go again after it.
+          if (!hadError) return;
+          return Promise.all(S.recs.filter(function (r) { return r.localOnly && r.payerId === p.id; }).map(function (r) { return saveRecordLocal(r, 'record.create'); }));
+        }).then(loadData).then(function () { close(); KC.toast(t('saved')); route(); });
       }, 'main'));
     });
   }
@@ -1472,7 +1634,7 @@
     var payers = {};
     S.payers.forEach(function (p) { payers[p.id] = { name: p.name, type: p.type, hireAgain: p.hireAgain }; });
     var person = S.prof.person || {};
-    var s = C.cardSummary({ name: S.prof.name, workType: person.workType, workOther: person.workOther }, S.recs, payers, settings, today());
+    var s = C.cardSummary({ name: S.prof.name, workType: person.workType, workOther: person.workOther }, S.recs.filter(function (r) { return !r.localOnly; }), payers, settings, today());
     s.updatedAt = S.recs.reduce(function (m, r) { return Math.max(m, r.updatedAt || 0); }, 0) || Date.now();
     return s;
   }
@@ -1495,16 +1657,16 @@
       drawPreview();
       if (card.active && navigator.onLine) KC.api('/api/card', { settings: settings }, p.token).catch(function () {});
     }
-    body.push(h('section', { class: 'box' }, h('h2', null, t('card_settings')),
+    // The card itself first; what it shows is one tap away.
+    body.push(preview);
+    drawPreview();
+    body.push(h('details', { class: 'box settings' }, h('summary', null, t('card_change')),
       sw('fullName', t('cs_full_name'), t('cs_full_name_help')),
       sw('showSelf', t('cs_self'), t('cs_self_help')),
       sw('earnings', t('cs_earnings'), t('cs_earnings_help')),
       sw('payerNames', t('cs_payers'), t('cs_payers_help')),
       sw('hireAgain', t('cs_hire'), t('cs_hire_help')),
       group(t('cs_period'), radios('period', [{ value: '12m', label: t('card_last_12') }, { value: 'all', label: t('card_all_time') }], settings.period, function (v) { settings.period = v; persist(); }))));
-    body.push(h('h2', { class: 'section-h' }, t('card_preview')));
-    body.push(preview);
-    drawPreview();
     var acts = h('div', { class: 'stack' });
     var main;
     if (card.active && card.url) {
@@ -1567,14 +1729,14 @@
         btn(t('recovery_show'), function () {
           localPinCheck(function () {
             openSheet(t('recovery_code'), function (b) {
-              b.appendChild(h('p', { class: 'reccode mono' }, p.recovery || t('recovery_not_here')));
+              b.appendChild(h('p', { class: p.recovery ? 'reccode mono' : 'note warn' }, p.recovery || t(p.recoveryStale ? 'recovery_changed_elsewhere' : 'recovery_not_here')));
               if (p.recovery) b.appendChild(linkBtn(t('print'), '#/print/recovery', '', 'print'));
             });
           });
         }, 'ghost'),
         btn(t('recovery_new'), function () {
           serverPinSheet(t('recovery_new'), function (pin) {
-            return KC.api('/api/recovery/new', { pin: pin }, p.token).then(function (r) { p.recovery = r.recoveryCode; p.recoveryPending = true; return saveProfile(p); }).then(function () { go('#/recovery'); });
+            return KC.api('/api/recovery/new', { pin: pin }, p.token).then(function (r) { p.recovery = r.recoveryCode; p.recoveryAt = r.recoveryChangedAt || p.recoveryAt; p.recoveryStale = false; p.recoveryPending = true; return saveProfile(p); }).then(function () { go('#/recovery'); });
           });
         }, 'ghost'))));
     body.push(h('section', { class: 'box' }, h('h2', null, t('phones')), h('p', { class: 'small' }, t('phones_help')), linkBtn(t('phones_manage'), '#/phones', 'ghost', 'phone')));
@@ -1595,15 +1757,15 @@
     body.push(h('section', { class: 'box' }, h('h2', null, t('download_data')), h('div', { class: 'row wrap' },
       btn(t('download_csv'), function () { download('csv'); }, 'ghost', 'download'),
       btn(t('download_json'), function () { download('json'); }, 'ghost', 'download'))));
+    if (!isInstalled()) body.push(h('section', { class: 'box' }, h('h2', null, t('install_title')), h('p', { class: 'small' }, t('install_help')), linkBtn(t('install_title'), '#/install', 'ghost', 'plus')));
     body.push(h('section', { class: 'box' }, h('h2', null, t('delete_account')), h('p', { class: 'small' }, t('delete_text')),
       btn(t('delete_account'), function () {
         serverPinSheet(t('delete_account'), function (pin) {
           return KC.api('/api/account/delete', { pin: pin }, p.token).then(function () { return S.db.dropProfile(p.id); }).then(loadProfiles).then(function () { S.prof = null; KC.toast(t('deleted')); go(S.profiles.length ? '#/who' : '#/start'); });
         });
       }, 'danger', 'trash')));
-    body.push(h('section', { class: 'box' }, h('h2', null, t('about')), h('p', null, t('about_text')), h('p', { class: 'small' }, t('card_notice')),
-      h('p', null, h('a', { href: 'https://github.com/rutvirupani1111/kaam-card' }, t('source_code')))));
-    if (p.kind === 'employer' && S.demo && p.person && p.person.demoRole === 'household') body.unshift(linkBtn(t('links_for_you'), '#/links', 'ghost', 'share'));
+    body.push(h('section', { class: 'box' }, h('h2', null, t('about')), h('p', null, t('about_text')), h('p', { class: 'small' }, t('card_notice'))));
+    if (p.kind === 'employer') body.unshift(linkBtn(t('links_for_you'), '#/links', 'ghost', 'share'));
     return { title: t('nav_more'), nav: p.kind, body: body };
   }
   function localPinCheck(then) {
@@ -1728,10 +1890,10 @@
       var input = h('input', { id: 'f-rcode', type: 'text', maxlength: '24', autocomplete: 'off', autocapitalize: 'characters', class: 'mono', value: f.code, oninput: function (e) { f.code = e.target.value; } });
       return field('f-rcode', t('recovery_code'), input, t('recovery_format'));
     }
-    function okCode() { if (f.code.replace(/[^A-Za-z0-9]/g, '').length !== 16) { setErr('f-rcode', t('err_recovery_format')); return false; } setErr('f-rcode', ''); return true; }
+    function okCode() { if (C.latinDigits(f.code).replace(/[^A-Za-z0-9]/g, '').length !== 16) { setErr('f-rcode', t('err_recovery_format')); return false; } setErr('f-rcode', ''); f.code = C.latinDigits(f.code); return true; }
     function finishProfile(r, pin) {
       return newPinHash(pin).then(function (hp) {
-        var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: r.recoveryCode, recoveryPending: true, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
+        var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: r.recoveryCode, recoveryPending: true, recoveryAt: r.person.recoveryChangedAt || null, otherPhones: r.otherPhones || 0, offerInstall: true, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
         S.unlocked[prof.id] = true;
         var old = findProfile(prof.id);
         return (old ? S.db.dropProfile(old.id) : Promise.resolve()).then(function () { return saveProfile(prof); }).then(function () { return selectProfile(findProfile(prof.id)); });
@@ -1829,33 +1991,83 @@
   }
 
   // ---------- employer ----------
-  function memberWeek(m, ws) {
+  // One week for one person at the rate in force that week. upTo leaves out days after it (sharing stops at today).
+  function weekRate(m, ws) { return C.rateOn(m.rates, ws, m.dayRate); }
+  function memberWeek(m, ws, upTo) {
     var days = C.weekDays(ws);
-    var vals = days.map(function (d) { var a = attOf(m.id, d); return a ? a.value : null; });
-    var pays = S.cpays.filter(function (p) { return p.memberId === m.id && p.day >= ws && p.day <= days[6] && !p.removed; });
-    return C.weekSummary(vals, pays, m.dayRate);
+    var last = upTo && upTo < days[6] ? upTo : days[6];
+    var cells = [];
+    days.forEach(function (d) { var a = attOf(m.id, d); if (a && d <= last) cells.push({ value: a.value, ot: a.ot || 0 }); });
+    var pays = S.cpays.filter(function (p) { return p.memberId === m.id && p.day >= ws && p.day <= last && !p.removed; });
+    return C.weekSummary(cells, pays, weekRate(m, ws), m.otRate);
   }
   function attOf(mid, day) {
     for (var i = 0; i < S.att.length; i++) if (S.att[i].memberId === mid && S.att[i].day === day) return S.att[i];
     return null;
   }
-  function memberTotals(m) {
-    var days = 0;
-    S.att.forEach(function (a) { if (a.memberId === m.id) days += a.value; });
+  // Totals up to a day (all time when upTo is empty), each week at its own rate.
+  function memberTotals(m, upTo) {
+    var weeks = {};
+    S.att.forEach(function (a) {
+      if (a.memberId !== m.id || (upTo && a.day > upTo)) return;
+      var ws = C.weekStart(a.day);
+      var w = weeks[ws] || (weeks[ws] = { days: 0, ot: 0 });
+      w.days += a.value; w.ot += a.ot || 0;
+    });
+    var days = 0, earned = 0;
+    Object.keys(weeks).forEach(function (ws) {
+      var r = weekRate(m, ws);
+      days += weeks[ws].days;
+      earned += Math.round(weeks[ws].days * r) + Math.round(weeks[ws].ot * C.otRateFor(r, m.otRate));
+    });
     var paid = 0;
-    S.cpays.forEach(function (p) { if (p.memberId === m.id && !p.removed) paid += p.amount; });
-    return { days: days, earned: Math.round(days * m.dayRate), paid: paid, due: Math.round(days * m.dayRate) - paid };
+    S.cpays.forEach(function (p) { if (p.memberId === m.id && !p.removed && (!upTo || p.day <= upTo)) paid += p.amount; });
+    return { days: days, earned: earned, paid: paid, due: earned - paid };
   }
   function sharedRec(m, ws) {
     for (var i = 0; i < S.recs.length; i++) { var r = S.recs[i]; if (r.memberId === m.id && r.weekStart === ws && r.kind === 'work') return r; }
     return null;
   }
+  // A household's home: the people they pay and the links waiting for their answer.
+  function scrHousehold() {
+    var body = [];
+    var linksBox = h('div');
+    body.push(linksBox);
+    if (navigator.onLine) {
+      KC.api('/api/links', {}, S.prof.token).then(function (r) {
+        var open = r.links.filter(function (l) { return l.status === 'open'; });
+        if (!open.length) return;
+        linksBox.appendChild(h('section', { class: 'box' }, h('h2', null, t('links_waiting', { n: open.length })),
+          h('ul', { class: 'ruled' }, open.map(function (l) { return h('li', null, h('a', { class: 'recrow', href: l.url }, h('span', { class: 'rr-main' }, icon('share', 's'), KC.nameEl(l.workerName, 'span', 'rr-who'), h('span', { class: 'rr-what' }, t('records_n', { n: l.count }))), h('span', { class: 'rr-amt' }, icon('chev', 's')))); }))));
+      }, function () {});
+    }
+    var ms = S.members.filter(function (m) { return !m.left; });
+    if (!ms.length) {
+      body.push(h('div', { class: 'empty' }, h('h2', null, t('house_empty_title')), h('p', null, t('house_empty_text'))));
+    } else {
+      body.push(h('ul', { class: 'ruled' }, ms.map(function (m) {
+        var tot = memberTotals(m);
+        return h('li', null, h('a', { class: 'recrow', href: '#/member/' + m.crewId + '/' + m.id },
+          h('span', { class: 'rr-main' }, icon('w-' + m.workType, 's'), KC.nameEl(m.name, 'span', 'rr-who'), h('span', { class: 'rr-what' }, KC.workText(m.workType))),
+          h('span', { class: 'rr-amt num' }, tot.due > 0 ? KC.money(tot.due) : '')));
+      })));
+      var crewsWith = S.crews.filter(function (c) { return !c.archived && ms.some(function (m) { return m.crewId === c.id; }); });
+      crewsWith.forEach(function (c) { body.push(linkBtn(t('house_mark_days'), '#/crew/' + c.id, 'ghost', 'check')); });
+    }
+    body.push(linkBtn(t('links_for_you'), '#/links', 'ghost', 'share'));
+    return { title: t('nav_workers'), nav: 'employer', body: body, main: btn(t('add_worker'), function () {
+      var c = S.crews.filter(function (x) { return !x.archived; })[0];
+      if (c) return go('#/member-new/' + c.id);
+      var cid = newId('c');
+      saveCrew(cid, t('house_crew_name'), '', false).then(function () { go('#/member-new/' + cid); });
+    }, 'main', 'plus') };
+  }
   function scrCrews() {
+    if (isHousehold()) return scrHousehold();
     var crews = S.crews.filter(function (c) { return S.showArchived || !c.archived; });
     var body = [];
     var owe = 0;
     S.members.forEach(function (m) { if (!m.left) owe += Math.max(0, memberTotals(m).due); });
-    if (S.demo && S.prof.person && S.prof.person.demoRole === 'household') body.push(linkBtn(t('links_for_you'), '#/links', 'ghost', 'share'));
     if (!S.crews.length) {
       body.push(h('div', { class: 'empty' }, h('h2', null, t('crews_empty_title')), h('p', null, t('crews_empty_text'))));
       return { title: t('nav_crews'), nav: 'employer', body: body, main: linkBtn(t('make_crew'), '#/crew-new', 'main', 'plus') };
@@ -1898,20 +2110,31 @@
     var c = findCrew(crewId);
     if (!c) return notFoundScreen();
     var m = memberId ? findMember(memberId) : null;
-    var f = { name: m ? m.name : '', workType: m ? m.workType : 'helper', rate: m ? String(m.dayRate / 100) : '', phone: m ? m.phone : '' };
+    var thisWs = C.weekStart(today());
+    var f = { name: m ? m.name : '', workType: m ? m.workType : (isHousehold() ? 'house_help' : 'helper'), rate: m ? String(m.dayRate / 100) : '', phone: m ? m.phone : '', from: thisWs, otRate: m && m.otRate ? String(m.otRate / 100) : '' };
     var name = h('input', { id: 'f-mname', type: 'text', maxlength: '60', value: f.name, oninput: function (e) { f.name = e.target.value; } });
     var rate = h('input', { id: 'f-mrate', type: 'text', inputmode: 'numeric', maxlength: '7', value: f.rate, oninput: function (e) { f.rate = e.target.value; } });
-    var phone = h('input', { id: 'f-mphone', type: 'tel', inputmode: 'tel', maxlength: '15', value: f.phone, oninput: function (e) { f.phone = e.target.value; } });
+    var phone = h('input', { id: 'f-mphone', type: 'tel', inputmode: 'tel', maxlength: '20', value: f.phone, oninput: function (e) { f.phone = e.target.value; } });
+    var otRate = h('input', { id: 'f-motrate', type: 'text', inputmode: 'numeric', maxlength: '7', value: f.otRate, oninput: function (e) { f.otRate = e.target.value; } });
+    // Changing the rate of someone already on the sheet: from this week or from next week. Weeks before keep their rate.
+    var fromBox = m ? group(t('rate_from'), radios('rfrom', [{ value: thisWs, label: t('rate_from_this', { date: KC.dateText(thisWs) }) }, { value: C.addDays(thisWs, 7), label: t('rate_from_next', { date: KC.dateText(C.addDays(thisWs, 7)) }) }], f.from, function (v) { f.from = v; })) : null;
+    if (fromBox) fromBox.hidden = true;
+    rate.addEventListener('input', function () { if (fromBox) fromBox.hidden = C.toPaise(f.rate || 'x') === m.dayRate; });
     var added = h('ul', { class: 'ruled small' });
     if (!m) S.members.filter(function (x) { return x.crewId === crewId && !x.left; }).forEach(function (x) { added.appendChild(h('li', null, x.name + ' \u00b7 ' + KC.money(x.dayRate))); });
     function save(another) {
       if (!f.name.trim()) return setErr('f-mname', t('err_person_name'));
       var rp = C.toPaise(f.rate || 'x');
       if (isNaN(rp) || rp < 0 || rp > C.MAX_RATE) return setErr('f-mrate', t('err_day_rate'));
-      if (f.phone && !/^\+?[\d\s-]{8,15}$/.test(f.phone)) return setErr('f-mphone', t('err_field_phone'));
+      var orp = f.otRate ? C.toPaise(f.otRate) : 0;
+      if (isNaN(orp) || (orp && orp < 100) || orp > C.MAX_RATE) return setErr('f-motrate', t('err_r_number'));
+      if (f.phone && !C.cleanPhone(f.phone)) return setErr('f-mphone', t('err_field_phone'));
       var id = m ? m.id : newId('m');
-      var row = { pid: S.prof.id, id: id, crewId: crewId, name: f.name.trim(), workType: f.workType, dayRate: rp, phone: f.phone.replace(/[\s-]/g, ''), hireAgain: m ? m.hireAgain : false, hasApp: m ? m.hasApp : false, left: false, joinedAt: m ? m.joinedAt : Date.now() };
-      S.db.put('members', row).then(function () { return queue('member.save', { id: id, crewId: crewId, name: row.name, workType: row.workType, dayRate: rp, phone: row.phone, hireAgain: row.hireAgain }); }).then(loadData).then(function () {
+      // The same rate history the server keeps: the new rate from the week picked, earlier weeks unchanged.
+      var rates = m && m.rates && m.rates.length ? m.rates.slice() : [{ from: '2000-01-03', rate: m ? m.dayRate : rp }];
+      if (m && C.rateOn(rates, f.from, m.dayRate) !== rp) { rates = rates.filter(function (x) { return x.from < f.from; }); rates.push({ from: f.from, rate: rp }); }
+      var row = { pid: S.prof.id, id: id, crewId: crewId, name: f.name.trim(), workType: f.workType, dayRate: C.rateOn(rates, thisWs, rp), rates: rates, otRate: orp, phone: C.cleanPhone(f.phone) || '', hireAgain: m ? m.hireAgain : false, hasApp: m ? m.hasApp : false, left: false, joinedAt: m ? m.joinedAt : Date.now() };
+      S.db.put('members', row).then(function () { return queue('member.save', { id: id, crewId: crewId, name: row.name, workType: row.workType, dayRate: rp, rateFrom: m ? f.from : undefined, otRate: orp || null, phone: row.phone, hireAgain: row.hireAgain }); }).then(loadData).then(function () {
         KC.toast(t('saved'));
         if (another) { f.name = ''; f.phone = ''; route(); } else go('#/crew/' + crewId);
       });
@@ -1921,6 +2144,8 @@
       field('f-mname', t('person_name'), name, null, KC.micButton(name)),
       group(t('work'), radios('mwt', WORKS.concat(['other']).map(function (w) { return { value: w, label: t('work_' + w), icon: 'w-' + w }; }), f.workType, function (v) { f.workType = v; }, 'tiles3')),
       field('f-mrate', t('rate_day'), h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), rate)),
+      fromBox,
+      field('f-motrate', t('ot_rate_optional'), h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), otRate), t('ot_rate_help')),
       field('f-mphone', t('phone_optional'), phone, t('member_phone_help')),
       m ? null : btn(t('save_add_another'), function () { save(true); }, 'ghost', 'plus'),
       m ? null : added,
@@ -1929,18 +2154,29 @@
 
   var DOW = ['dow_1', 'dow_2', 'dow_3', 'dow_4', 'dow_5', 'dow_6', 'dow_7'];
   var CYCLE = [null, 1, 0.5, 0];
-  function cellText(v) { return v === 1 ? t('mark_p') : v === 0.5 ? '\u00bd' : v === 0 ? t('mark_a') : ''; }
+  // A tick, a half and a cross, with a key above the sheet, instead of letters.
+  function cellContent(a) {
+    var v = a ? a.value : null;
+    var out = [];
+    if (v === 1) out.push(icon('check', 's'));
+    else if (v === 0.5) out.push(h('span', null, '\u00bd'));
+    else if (v === 0) out.push(icon('x', 's'));
+    if (a && a.ot) out.push(h('span', { class: 'ot' }, '+' + C.qtyText(a.ot)));
+    return out;
+  }
   function cellWord(v) { return v === 1 ? t('mark_full') : v === 0.5 ? t('mark_half') : v === 0 ? t('mark_absent') : t('mark_none'); }
-  function setCell(crewId, m, day, v) {
+  function setCell(crewId, m, day, v, ot) {
     var a = attOf(m.id, day);
     if (v === null) { if (a) { S.att.splice(S.att.indexOf(a), 1); S.db.del('attendance', [S.prof.id, a.id]); } }
     else {
-      if (!a) { a = { pid: S.prof.id, id: m.id + '|' + day, crewId: crewId, memberId: m.id, day: day, value: v, t: Date.now() }; S.att.push(a); }
+      if (!a) { a = { pid: S.prof.id, id: m.id + '|' + day, crewId: crewId, memberId: m.id, day: day, value: v, ot: 0, t: Date.now() }; S.att.push(a); }
       a.value = v; a.t = Date.now();
+      if (ot !== undefined) a.ot = ot;
+      if (v === 0) a.ot = 0;
       S.db.put('attendance', a);
     }
     var qd = S.attQueue[crewId] || (S.attQueue[crewId] = { cells: {}, timer: null });
-    qd.cells[m.id + '|' + day] = { memberId: m.id, day: day, value: v };
+    qd.cells[m.id + '|' + day] = { memberId: m.id, day: day, value: v, ot: a && v !== null ? a.ot || 0 : 0 };
     clearTimeout(qd.timer);
     qd.timer = setTimeout(function () { flushAtt(crewId); }, 1200);
   }
@@ -1971,24 +2207,35 @@
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': t('prev_week'), onclick: function () { S.week = { crew: id, ws: C.addDays(ws, -7) }; route(true); } }, icon('back')),
       h('h2', null, KC.rangeText(days[0], days[6])),
       h('button', { type: 'button', class: 'iconbtn', 'aria-label': t('next_week'), disabled: ws >= C.weekStart(tdy), onclick: function () { S.week = { crew: id, ws: C.addDays(ws, 7) }; route(true); } }, icon('chev'))));
-    if (days.indexOf(tdy) >= 0) body.push(btn(t('mark_all_present'), function () { ms.forEach(function (m) { setCell(id, m, tdy, 1); }); route(true); }, 'ghost', 'check'));
+    var tools = h('div', { class: 'row wrap' });
+    if (days.indexOf(tdy) >= 0) tools.appendChild(btn(t('mark_all_present'), function () { ms.forEach(function (m) { setCell(id, m, tdy, 1); }); route(true); }, 'ghost', 'check'));
+    // Overtime mode: a tap on a day asks for extra hours instead of changing the mark.
+    tools.appendChild(btn(S.otMode ? t('ot_mode_off') : t('ot_mode_on'), function () { S.otMode = !S.otMode; route(true); }, S.otMode ? 'small on' : 'ghost', 'u-hour', { 'aria-pressed': S.otMode ? 'true' : 'false' }));
+    body.push(tools);
+    body.push(h('p', { class: 'legend' }, icon('check', 's'), t('mark_full'), ' ', h('span', { class: 'lk' }, '\u00bd'), t('mark_half'), ' ', icon('x', 's'), t('mark_absent'), ' ', h('span', { class: 'lk' }, '+2'), t('ot_key')));
     var table = h('table', { class: 'grid' });
     var head = h('tr', null, h('th', { scope: 'col', class: 'namecol' }, t('person')));
     days.forEach(function (d, i) { head.appendChild(h('th', { scope: 'col', class: d === tdy ? 'today' : '' }, h('span', null, t(DOW[i])), h('span', { class: 'num' }, String(Number(d.slice(8, 10)))))); });
     table.appendChild(h('thead', null, head));
     var tb = h('tbody');
     var changedAny = false, sharedAny = false;
+    var weekEnd = days[6] < tdy ? days[6] : tdy;
     ms.forEach(function (m) {
       var sum = memberWeek(m, ws);
       var shared = sharedRec(m, ws);
-      var changed = shared && shared.status !== 'removed' && C.sharedChanged(shared.data, sum, m.dayRate);
+      // Compared the way it is shared: days up to today, at that week's rate.
+      var changed = shared && shared.status !== 'removed' && C.sharedChanged(shared.data, memberWeek(m, ws, tdy), weekRate(m, ws));
+      // What this person is owed up to the end of this week, counting earlier weeks too.
+      var owed = memberTotals(m, weekEnd).due;
       if (shared) sharedAny = true;
       if (changed) changedAny = true;
       var disputed = shared && shared.status === 'disputed';
       var la = disputed ? lastAnswer(shared) : null;
       var nameCell = h('th', { scope: 'row', class: 'namecol' + (disputed ? ' disputed' : '') },
-        h('a', { href: '#/member/' + id + '/' + m.id }, m.name),
-        h('span', { class: 'sub num' }, t('days', { n: sum.days === 1 ? 1 : C.qtyText(sum.days) }) + ' \u00b7 ' + KC.money(Math.max(0, sum.earned - sum.paid))),
+        h('a', { href: '#/member/' + id + '/' + m.id, lang: KC.nameLang(m.name) }, m.name),
+        h('span', { class: 'sub num' }, KC.qtyText('day', sum.days)),
+        h('span', { class: 'sub num' }, owed >= 0 ? t('due_amount', { amount: KC.money(owed) }) : t('advance_short', { amount: KC.money(-owed) })),
+        m.localError ? h('span', { class: 'mark-bad' }, icon('alert', 's'), t('not_saved')) : null,
         disputed ? h('span', { class: 'mark-bad' }, icon('x', 's'), t('crew_disputed', { name: firstName(m.name), reason: t('wreason_' + ((la && la.reason) || 'other')) })) : null,
         changed ? h('span', { class: 'mark-warn' }, icon('alert', 's'), t('changed_after_share')) : null,
         !m.hasApp ? h('span', { class: 'sub' }, t('no_phone_short')) : null);
@@ -1996,15 +2243,17 @@
       days.forEach(function (d, i) {
         var a = attOf(m.id, d);
         var v = a ? a.value : null;
-        var cell = h('button', { type: 'button', class: 'cell v' + String(v).replace('.', ''), 'aria-label': t('cell_label', { name: m.name, day: t(DOW[i]) + ' ' + KC.dateText(d), value: cellWord(v) }), disabled: d > C.addDays(tdy, 1),
+        var word = cellWord(v) + (a && a.ot ? ', ' + t('ot_cell_word', { hours: KC.qtyText('hour', a.ot) }) : '');
+        var cell = h('button', { type: 'button', class: 'cell v' + String(v).replace('.', ''), 'aria-label': t('cell_label', { name: m.name, day: t(DOW[i]) + ' ' + KC.dateText(d), value: word }), disabled: d > C.addDays(tdy, 1),
           onclick: function () {
+            if (S.otMode) { otSheet(id, m, d); return; }
             var cur = attOf(m.id, d);
             var next = CYCLE[(CYCLE.indexOf(cur ? cur.value : null) + 1) % CYCLE.length];
             setCell(id, m, d, next);
             route(true);
             var again = document.querySelector('[data-cell="' + m.id + d + '"]');
             if (again) again.focus();
-          } }, cellText(v));
+          } }, cellContent(a));
         cell.setAttribute('data-cell', m.id + d);
         tr.appendChild(h('td', { class: d === tdy ? 'today' : '' }, cell));
       });
@@ -2026,7 +2275,7 @@
       body.push(h('section', { class: 'box' }, h('h2', null, t('slips_title')), h('p', { class: 'small' }, t('slips_help')),
         h('ul', { class: 'ruled' }, slips.map(function (m) { return h('li', null, h('a', { href: '#/slip/' + id + '/' + m.id + '/' + ws }, icon('print', 's'), ' ', m.name)); }))));
     }
-    body.push(linkBtn(t('add_person'), '#/member-new/' + id, 'ghost', 'plus'));
+    body.push(h('div', { class: 'row wrap' }, btn(t('pay_week'), function () { payWeekSheet(id, ms, weekEnd); }, 'ghost', 'rupee'), linkBtn(t('add_person'), '#/member-new/' + id, 'ghost', 'plus')));
     var main = btn(t('share_week'), function () {
       flushAtt(id);
       queue('crew.share_week', { crewId: id, weekStart: ws }).then(function () {
@@ -2037,6 +2286,61 @@
     return { title: c.name, back: '#/crews', body: body, main: main, cls: 'wide' };
   }
 
+  function otSheet(crewId, m, day) {
+    var a = attOf(m.id, day);
+    openSheet(t('ot_title', { name: m.name, day: KC.dateText(day) }), function (body, close) {
+      var val = String(a && a.ot ? a.ot : '');
+      var inp = h('input', { id: 'f-ot', type: 'text', inputmode: 'decimal', maxlength: '4', value: val, oninput: function (e) { val = e.target.value; } });
+      body.appendChild(field('f-ot', t('ot_hours'), inp, t('ot_cell_help', { rate: KC.money(C.otRateFor(weekRate(m, C.weekStart(day)), m.otRate)) })));
+      body.appendChild(btn(t('save'), function () {
+        var n = val.trim() === '' ? 0 : C.toNumber(val);
+        if (isNaN(n) || n < 0 || n > 16 || Math.abs(n * 2 - Math.round(n * 2)) > 1e-9) return setErr('f-ot', t('err_r_half_steps'));
+        var cur = attOf(m.id, day);
+        // Overtime needs the day marked; an empty or absent day becomes a full day.
+        var v = cur && cur.value > 0 ? cur.value : 1;
+        setCell(crewId, m, day, n ? v : (cur ? cur.value : null), n);
+        close();
+        route(true);
+      }, 'main', 'check'));
+    });
+  }
+  // Pay everyone in one go: each person's amount owed up to this week, ready to save together.
+  function payWeekSheet(crewId, ms, weekEnd) {
+    var rows = ms.map(function (m) { var o = memberTotals(m, weekEnd).due; return { m: m, on: o > 0, amount: o > 0 ? String(o / 100) : '' }; });
+    openSheet(t('pay_week'), function (body, close) {
+      var f = { method: 'cash' };
+      body.appendChild(h('p', { class: 'small' }, t('pay_week_help', { date: KC.dateText(weekEnd) })));
+      var list = h('ul', { class: 'ruled paylist' });
+      rows.forEach(function (r, i) {
+        var cid = 'pw-' + i;
+        var amt = h('input', { id: cid + '-a', type: 'text', inputmode: 'numeric', maxlength: '9', value: r.amount, 'aria-label': t('amount') + ': ' + r.m.name, oninput: function (e) { r.amount = e.target.value; } });
+        list.appendChild(h('li', { class: 'payrow' },
+          h('label', { class: 'choice', for: cid }, h('input', { type: 'checkbox', id: cid, checked: r.on, onchange: function (e) { r.on = e.target.checked; } }), KC.nameEl(r.m.name)),
+          h('div', { class: 'rupee' }, h('span', { 'aria-hidden': 'true' }, '\u20b9'), amt)));
+      });
+      body.appendChild(list);
+      body.appendChild(group(t('paid_how'), radios('pwm', [{ value: 'cash', label: t('method_cash'), icon: 'm-cash' }, { value: 'upi', label: t('method_upi'), icon: 'm-upi' }], f.method, function (v) { f.method = v; }, 'tiles2')));
+      var err = h('p', { class: 'err', role: 'alert' });
+      body.appendChild(err);
+      body.appendChild(btn(t('pay_week_save'), function (e) {
+        var picked = rows.filter(function (r) { return r.on; });
+        if (!picked.length) { err.textContent = t('pay_week_none'); return; }
+        for (var i = 0; i < picked.length; i++) {
+          var a = C.toPaise(picked[i].amount || 'x');
+          if (isNaN(a) || a < 100 || a > C.MAX_AMOUNT) { err.textContent = t('err_amount') + ' (' + picked[i].m.name + ')'; return; }
+          picked[i].paise = a;
+        }
+        e.currentTarget.disabled = true;
+        var day = today();
+        var jobs = picked.map(function (r) {
+          var id = newId('q');
+          var row = { pid: S.prof.id, id: id, crewId: crewId, memberId: r.m.id, day: day, amount: r.paise, method: f.method, kind: 'payment', note: '', removed: false, updatedAt: Date.now() };
+          return S.db.put('crewPayments', row).then(function () { return queue('crew_payment.save', { id: id, crewId: crewId, memberId: r.m.id, day: day, amount: r.paise, method: f.method, kind: 'payment', note: '' }); });
+        });
+        Promise.all(jobs).then(loadData).then(function () { close(); KC.toast(t('pay_week_done', { n: picked.length })); route(true); });
+      }, 'main', 'check'));
+    });
+  }
   function scrMember(crewId, memberId) {
     var c = findCrew(crewId), m = findMember(memberId);
     if (!c || !m) return notFoundScreen();
@@ -2047,11 +2351,12 @@
       h('div', { class: 'row' }, icon('w-' + m.workType, 'l'), h('div', null, h('p', { class: 'big' }, m.name), h('p', { class: 'muted' }, KC.workText(m.workType), ' \u00b7 ', t('per_day', { amount: KC.money(m.dayRate) })))),
       m.phone ? h('p', null, icon('phone', 's'), ' ', h('a', { href: 'tel:' + m.phone }, m.phone)) : null,
       h('p', { class: 'note' }, m.hasApp ? t('has_app') : t('no_phone_long')),
+      m.localError ? h('p', { class: 'note bad' }, icon('alert'), t('not_saved') + ': ' + KC.errText({ code: m.localError.code, field: m.localError.field, extra: m.localError })) : null,
       h('dl', { class: 'figs three' }, figure(t('days_worked'), C.qtyText(tot.days)), figure(t('earned'), KC.money(tot.earned)), figure(tot.due < 0 ? t('advance') : t('due'), KC.money(Math.abs(tot.due)))),
       h('div', { class: 'switch-row' }, h('label', { for: 'm-hire' }, h('span', { class: 'sw-l' }, t('hire_again_switch')), h('span', { class: 'help' }, t('hire_again_help'))),
         h('input', { type: 'checkbox', role: 'switch', class: 'switch', id: 'm-hire', checked: m.hireAgain, onchange: function (e) {
           m.hireAgain = e.target.checked; m.pid = S.prof.id;
-          S.db.put('members', m).then(function () { return queue('member.save', { id: m.id, crewId: crewId, name: m.name, workType: m.workType, dayRate: m.dayRate, phone: m.phone, hireAgain: m.hireAgain }); });
+          S.db.put('members', m).then(function () { return queue('member.save', { id: m.id, crewId: crewId, name: m.name, workType: m.workType, dayRate: m.dayRate, otRate: m.otRate || null, phone: m.phone, hireAgain: m.hireAgain }); });
         } })),
       h('div', { class: 'row wrap' },
         linkBtn(t('edit'), '#/member/' + crewId + '/' + m.id + '/edit', 'ghost', 'edit'),
@@ -2062,7 +2367,7 @@
           confirmSheet(t('remove_from_crew'), t('remove_from_crew_text', { name: m.name }), t('remove'), t('keep_it')).then(function (yes) {
             if (!yes) return;
             m.left = true; m.pid = S.prof.id;
-            S.db.put('members', m).then(function () { return queue('member.save', { id: m.id, crewId: crewId, name: m.name, workType: m.workType, dayRate: m.dayRate, phone: m.phone, hireAgain: m.hireAgain, left: true }); }).then(loadData).then(function () { go('#/crew/' + crewId); });
+            S.db.put('members', m).then(function () { return queue('member.save', { id: m.id, crewId: crewId, name: m.name, workType: m.workType, dayRate: m.dayRate, otRate: m.otRate || null, phone: m.phone, hireAgain: m.hireAgain, left: true }); }).then(loadData).then(function () { go('#/crew/' + crewId); });
           });
         }, 'ghost', 'trash')),
       h('h2', { class: 'section-h' }, t('payments')),
@@ -2117,24 +2422,24 @@
     if (!c || !m || !C.isYmd(ws)) return notFoundScreen();
     var days = C.weekDays(ws);
     var sum = memberWeek(m, ws);
-    var rows = days.map(function (d, i) { var a = attOf(m.id, d); return h('tr', null, h('td', null, t(DOW[i]) + ' ' + KC.dateText(d)), h('td', null, cellWord(a ? a.value : null))); });
+    var rows = days.map(function (d, i) { var a = attOf(m.id, d); return h('tr', null, h('td', null, t(DOW[i]) + ' ' + KC.dateText(d)), h('td', null, cellWord(a ? a.value : null) + (a && a.ot ? ' + ' + KC.qtyText('hour', a.ot) : ''))); });
     return { title: t('slip_title'), back: '#/member/' + crewId + '/' + memberId, body: [
       h('div', { class: 'printpage slip' },
         h('h2', null, t('slip_title')),
         h('p', null, h('strong', null, m.name), ' \u00b7 ', KC.workText(m.workType), m.phone ? ' \u00b7 ' + C.maskPhone(m.phone) : ''),
         h('p', null, c.name, ' \u00b7 ', KC.rangeText(days[0], days[6])),
         h('table', { class: 'sliptable' }, h('tbody', null, rows)),
-        h('dl', { class: 'figs' }, figure(t('days_worked'), C.qtyText(sum.days)), figure(t('rate_day'), KC.money(m.dayRate)), figure(t('earned'), KC.money(sum.earned)), figure(t('received'), KC.money(sum.paid)), figure(t('due'), KC.money(Math.max(0, sum.earned - sum.paid)))),
+        h('dl', { class: 'figs' }, figure(t('days_worked'), C.qtyText(sum.days)), figure(t('rate_day'), KC.money(weekRate(m, ws))), sum.otHours ? figure(t('ot_short'), KC.qtyText('hour', sum.otHours)) : null, figure(t('earned'), KC.money(sum.earned)), figure(t('received'), KC.money(sum.paid)), figure(t('due'), KC.money(Math.max(0, sum.earned - sum.paid)))),
         h('p', null, t('slip_contractor', { name: S.prof.name })),
         h('p', { class: 'stamp st-payer_added' }, icon('building'), t('slip_kept'))),
       btn(t('print'), function () { window.print(); }, 'main noprint', 'print'),
     ] };
   }
 
-  // Demo only: links sent to the household payer.
+  // Links sent to this employer by workers linked to them through a sheet.
   function scrLinks() {
     var box = h('div', { class: 'stack' }, h('p', { class: 'muted' }, t('loading')));
-    KC.api('/api/demo/links', {}, S.prof.token).then(function (r) {
+    KC.api('/api/links', {}, S.prof.token).then(function (r) {
       KC.clear(box);
       if (!r.links.length) { box.appendChild(h('p', null, t('links_none'))); return; }
       box.appendChild(h('ul', { class: 'ruled' }, r.links.map(function (l) {
@@ -2201,9 +2506,12 @@
       route();
       SYNC.schedule(600);
       if (navigator.onLine) drainAskQueue();
-    }, function () {
+    }, function (e) {
+      // Phone storage did not open: say why and offer a way out, never a blank page.
       KC.clear(S.el.main);
-      S.el.main.appendChild(h('p', { class: 'err' }, t('err_storage')));
+      S.el.main.appendChild(h('div', { class: 'state' },
+        h('p', { class: 'err', role: 'alert' }, t(e && e.busy ? 'err_storage_busy' : 'err_storage')),
+        btn(t('try_again'), function () { location.reload(); }, 'main')));
     });
     window.addEventListener('hashchange', function () { route(); });
     window.addEventListener('online', function () { S.offlineClosed = false; renderBanners(); drainAskQueue(); });

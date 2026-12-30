@@ -25,13 +25,16 @@ export function randomToken(bytes = 32) {
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-// Recovery code: 16 letters and digits in 4 groups, about 79 bits.
+// Recovery code: 16 digits in 4 groups, like 4821-0937-5562-1048 (about 53 bits). Digits only, so it is
+// easy to write down and type on a number pad. Restore also needs the PIN, or a 7-day wait anyone signed
+// in can stop, and wrong tries are limited. Codes made before (letters and digits) still work.
 export function recoveryCode() {
-  const bytes = randomBytes(16);
   let s = '';
-  for (let i = 0; i < 16; i++) {
-    s += CODE_ALPHABET[bytes[i] % 32];
-    if (i % 4 === 3 && i < 15) s += '-';
+  while (s.replace(/-/g, '').length < 16) {
+    const b = randomBytes(1)[0];
+    if (b >= 250) continue; // keep the digits even
+    s += String(b % 10);
+    if (s.replace(/-/g, '').length % 4 === 0 && s.replace(/-/g, '').length < 16) s += '-';
   }
   return s;
 }
@@ -116,8 +119,9 @@ export function phone(value, field = 'phone', required = false) {
     if (required) throw badInput(field, 'required');
     return '';
   }
-  const s = raw.replace(/[\s().-]/g, '');
-  if (!/^\+?\d{8,15}$/.test(s)) throw badInput(field, 'phone');
+  // The same check the phone runs (KC_CORE.cleanPhone), so a number the phone takes is never refused here.
+  const s = globalThis.KC_CORE ? globalThis.KC_CORE.cleanPhone(raw) : raw.replace(/[\s().-]/g, '');
+  if (!s || !/^\+?\d{8,15}$/.test(s)) throw badInput(field, 'phone');
   return s;
 }
 

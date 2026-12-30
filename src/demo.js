@@ -135,7 +135,8 @@ export function seedDemo(store, space, lang, now, ua) {
     if (k % 13 === 0) return 0;
     return 1;
   };
-  const cell = (m, day, value, time) => run(`insert into attendance (space, crew_id, member_id, day, value, client_time, updated_at) values (?, ?, ?, ?, ?, ?, ?)
+  // Never stamped later than now, so a mark the visitor changes today wins over the sample's own.
+  const cell = (m, day, value, t0, time = Math.min(t0, now - 60000)) => run(`insert into attendance (space, crew_id, member_id, day, value, client_time, updated_at) values (?, ?, ?, ?, ?, ?, ?)
     on conflict (member_id, day) do update set value = excluded.value, client_time = excluded.client_time, updated_at = excluded.updated_at`, space, crewId, m.id, day, value, time, time);
   const cpay = (m, day, amount, kind = 'payment') => run(`insert into crew_payments (id, space, crew_id, member_id, day, amount, method, kind, note, removed, created_at, updated_at) values (?, ?, ?, ?, ?, ?, 'cash', ?, '', 0, ?, ?)`,
     randomId('q'), space, crewId, m.id, day, amount, kind, at(day), at(day));
@@ -192,6 +193,9 @@ export function seedDemo(store, space, lang, now, ua) {
   for (let wk = 12; wk >= 4; wk--) {
     const ws = C.addDays(thisWeek, -7 * wk);
     const days = wk % 4 === 0 ? 5 : 6;
+    // The sheet has the same days and payment, so the person page and the shared weeks agree.
+    for (let di = 0; di < days; di++) cell(members[0], C.addDays(ws, di), 1, at(C.addDays(ws, di), 19));
+    cpay(members[0], C.addDays(ws, 5), days * 80000);
     const rec = shareWeek(members[0], ws, days, days * 80000, at(C.addDays(ws, 6), 20));
     answer(rec, 'worker', 'yes', at(C.addDays(ws, 6), 20) + D_MS);
     store.refreshStatus(rec.id);

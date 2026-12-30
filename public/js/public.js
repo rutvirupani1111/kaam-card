@@ -29,12 +29,16 @@
     return h('div', { class: 'state' }, h('h1', { tabindex: '-1' }, title), text ? h('p', null, text) : null, action || null);
   }
   function retryButton(fn) { return h('button', { type: 'button', class: 'btn', onclick: fn }, t('try_again')); }
+  // A dead link still says what Kaam Card is and how to start a record.
+  function aboutLinks() {
+    return h('div', { class: 'stack' }, h('p', null, t('what_is')), h('a', { class: 'btn ghost', href: '/' }, t('about_link')), h('a', { class: 'btn ghost', href: '/app#/start' }, t('start')));
+  }
   function errState(e, retry) {
     if (e.offline) return stateBox(t('pub_offline_title'), t('pub_offline_text'), retryButton(retry));
     if (e.status === 429) return stateBox(t('pub_slow_title'), KC.errText(e));
-    if (e.code === 'card_bad') return stateBox(t('card_bad_title'), t('card_bad_text'));
+    if (e.code === 'card_bad') return stateBox(t('card_bad_title'), t('card_bad_text'), aboutLinks());
     if (e.status >= 500) return stateBox(t('err_server'), null, retryButton(retry));
-    return stateBox(t('bad_link_title'), t('bad_link_text'));
+    return stateBox(t('bad_link_title'), t('bad_link_text'), aboutLinks());
   }
   function show(nodes) {
     KC.clear(root);
@@ -57,7 +61,9 @@
       card.appendChild(h('p', { class: 'rec-line' }, head));
       var due = d.earned - d.paid;
       card.appendChild(h('div', { class: 'figs' },
-        d.unit === 'job' ? null : fig(t(d.unit === 'hour' ? 'c_rate_hour' : 'c_rate_day'), KC.money(d.rate)),
+        d.unit === 'job' ? null : fig(t(d.unit === 'hour' ? 'c_rate_hour' : d.unit === 'month' ? 'c_rate_month' : 'c_rate_day'), KC.money(d.rate)),
+        d.leave ? fig(t('c_leave'), String(d.leave)) : null,
+        d.ot_hours ? fig(t('c_ot'), KC.qtyText('hour', d.ot_hours), KC.money(d.ot_rate) + ' ' + t('c_per_hour')) : null,
         fig(t('c_earned'), KC.money(d.earned)),
         fig(t('c_paid'), KC.money(d.paid), d.paid ? methodText(d.method) : null),
         fig(t('c_due'), KC.money(due > 0 ? due : 0))));
@@ -69,10 +75,16 @@
   function fig(label, value, sub) {
     return h('div', { class: 'fig' }, h('div', { class: 'fig-l' }, label), h('div', { class: 'fig-v num' }, value), sub ? h('div', { class: 'fig-s' }, sub) : null);
   }
-  function answerText(a, reason) {
+  function answerText(a, reason, fix) {
     if (a === 'yes') return t('ans_yes');
     if (a === 'days_only') return t('ans_days_only');
-    return t('ans_no') + (reason ? ': ' + t('reason_' + reason) : '');
+    var out = t('ans_no') + (reason ? ': ' + t('reason_' + reason) : '');
+    if (fix !== null && fix !== undefined) {
+      if (reason === 'days') out += ' \u00b7 ' + t('fix_days', { value: KC.qtyText('day', fix) });
+      else if (reason === 'rate') out += ' \u00b7 ' + t('fix_rate', { value: KC.money(fix) });
+      else if (reason === 'payment') out += ' \u00b7 ' + t('fix_payment', { value: KC.money(fix) });
+    }
+    return out;
   }
 
   // ---------- landing ----------
@@ -87,6 +99,7 @@
           h('div', { class: 'cta' },
             h('a', { class: 'btn main', href: '/app#/start' }, t('start')),
             h('a', { class: 'btn ghost', href: '/app#/demo' }, t('see_sample'))),
+          sampleCard(),
           h('div', { class: 'blocks' },
             block('w-mason', t('land_for_workers'), t('land_for_workers_text')),
             block('crew', t('land_for_contractors'), t('land_for_contractors_text')),
@@ -96,6 +109,17 @@
       ]);
     }
     function block(ic, title, text) { return h('section', { class: 'block' }, KC.icon(ic, 'l'), h('h2', null, title), h('p', null, text)); }
+    // What a work card looks like, drawn from made-up numbers and marked as a sample.
+    function sampleCard() {
+      if (!window.KC_CARD) return null;
+      var cur = C.todayIndia().slice(0, 7);
+      var bars = [];
+      var days = [18, 22, 24, 20, 23, 25];
+      for (var i = 5; i >= 0; i--) bars.push({ month: C.addMonths(cur, -i), conf: days[5 - i] - (i === 0 ? 4 : 0), own: i === 0 ? 4 : 0 });
+      var s = { name: t('land_sample_name'), workType: 'mason', period: '12m', daysTotal: 132, daysConfirmed: 128, monthsWorked: 6, payerCount: 3, hireAgain: 2, bars: bars, hours: 0, jobs: 0, monthly: 0, showSelf: true, empty: false,
+        payers: [{ name: t('land_sample_payer'), type: 'contractor', months: 5, how: 'crew' }] };
+      return h('section', { class: 'land-card', 'aria-label': t('land_card_label') }, h('h2', null, t('land_card_label')), window.KC_CARD.render(s, { demo: true }));
+    }
     draw();
   }
 
@@ -103,16 +127,19 @@
   function confirmPage() {
     var token = takeToken('kc_c');
     var browserLang = langFromBrowser();
-    var data = null, answered = null, wrongMode = false, choices = {}, notes = {}, payerName = '', undoTimer = null, hireDone = false;
+    var data = null, answered = null, wrongMode = false, choices = {}, notes = {}, fixes = {}, payerName = '', undoTimer = null, hireDone = false;
+    // The undo secret survives a refresh for its 2 minutes.
+    try { var saved = JSON.parse(sessionStorage.getItem('kc_undo') || 'null'); if (saved && saved.until > Date.now() && saved.token === token) answered = saved.answered; } catch (e) { answered = null; }
     if (browserLang) KC.setLang(browserLang, false);
     function setLang(l) { KC.setLang(l); draw(); }
     function load() {
-      if (!token) { show([header(setLang), stateBox(t('bad_link_title'), t('bad_link_text'))]); return; }
+      if (!token) { show([header(setLang), stateBox(t('bad_link_title'), t('bad_link_text'), aboutLinks())]); return; }
       loading();
       KC.api('/api/confirm/view', { token: token, browserId: KC.browserId() }).then(function (d) {
         data = d;
         if (!browserLang && !localStorage.getItem('kc_lang')) KC.setLang(d.lang, false);
-        payerName = d.payerName || '';
+        // The name box starts empty: the receipt should carry the payer's own words, not the worker's.
+        payerName = '';
         draw();
       }, function (e) { show([header(setLang), errState(e, load)]); });
     }
@@ -133,14 +160,15 @@
         main.appendChild(h('p', { class: 'note bad' }, t('c_all_changed', { name: name })));
         return show(nodes);
       }
-      if (answered) return drawThanks(main, nodes);
+      if (answered && d.status === 'answered') return drawThanks(main, nodes);
+      if (answered && d.status !== 'answered') { answered = null; try { sessionStorage.removeItem('kc_undo'); } catch (e) { /* ignore */ } }
       if (d.own) {
         main.appendChild(h('p', { class: 'note' }, t('c_own_link', { payer: d.payerName })));
       }
       d.items.forEach(function (it) {
         if (it.changed) { main.appendChild(h('p', { class: 'note' }, t('c_changed', { name: name }))); return; }
         var card = recordCard(it, name);
-        if (d.status === 'answered' && it.answer) card.appendChild(h('p', { class: 'stamp-line' }, answerText(it.answer, it.reason)));
+        if (d.status === 'answered' && it.answer) card.appendChild(h('p', { class: 'stamp-line' }, answerText(it.answer, it.reason, it.fix)));
         if (wrongMode && d.status === 'open' && !d.own) card.appendChild(wrongChoices(it));
         main.appendChild(card);
       });
@@ -157,7 +185,9 @@
         return show(nodes);
       }
       if (d.own) return show(nodes);
-      var nameInput = h('input', { id: 'pname', type: 'text', maxlength: '60', autocomplete: 'name', value: payerName, oninput: function (e) { payerName = e.target.value; } });
+      // Two lines for someone who got this link out of the blue.
+      main.appendChild(h('div', { class: 'note trust' }, h('div', null, h('p', null, t('c_trust_what')), h('p', null, t('c_trust_yes', { name: name })), h('a', { href: '/', target: '_blank', rel: 'noopener' }, t('about_link')))));
+      var nameInput = h('input', { id: 'pname', type: 'text', maxlength: '60', autocomplete: 'name', placeholder: d.payerName || '', value: payerName, oninput: function (e) { payerName = e.target.value; } });
       main.appendChild(h('div', { class: 'field' }, h('label', { for: 'pname' }, t('c_your_name', { name: name })), nameInput));
       var err = h('p', { class: 'err', role: 'alert' });
       if (!wrongMode) {
@@ -167,12 +197,22 @@
       } else {
         main.appendChild(h('div', { class: 'answer-btns' },
           h('button', { type: 'button', class: 'btn main', onclick: function (e) {
+            // Every record needs a choice; nothing is picked for the payer.
+            var missing = live.filter(function (i) { return !choices[i.id]; })[0];
+            if (missing) { err.textContent = t('c_pick_each'); var f = document.querySelector('input[name="ch-' + missing.id + '"]'); if (f) f.focus(); return; }
+            var bad = null;
             var items = live.map(function (i) {
-              var c = choices[i.id] || 'yes';
+              var c = choices[i.id];
               var it = { recordId: i.id, answer: c === 'yes' ? 'yes' : c === 'days_only' ? 'days_only' : 'no', note: notes[i.id] || '' };
               if (it.answer === 'no') it.reason = c;
+              var raw = fixes[i.id];
+              if (it.answer === 'no' && raw && ['days', 'rate', 'payment'].indexOf(c) >= 0) {
+                var v = c === 'days' ? C.toNumber(raw) : C.toPaise(raw);
+                if (isNaN(v) || v < 0 || (c === 'days' && Math.abs(v * 2 - Math.round(v * 2)) > 1e-9)) bad = bad || i.id; else it.fix = c === 'days' ? Math.round(v * 2) / 2 : v;
+              }
               return it;
             });
+            if (bad) { err.textContent = t('c_fix_bad'); var fi = document.getElementById('fix-' + bad); if (fi) fi.focus(); return; }
             send(items, e.currentTarget, err);
           } }, t('send')),
           h('button', { type: 'button', class: 'btn ghost', onclick: function () { wrongMode = false; draw(); } }, t('back'))));
@@ -184,10 +224,23 @@
     function wrongChoices(it) {
       var fs = h('fieldset', { class: 'choices' }, h('legend', null, t('c_what_wrong')));
       var opts = it.kind === 'payment' ? ['yes', 'payment', 'unknown_person'] : ['yes', 'days', 'rate', 'payment', 'days_only', 'unknown_person'];
+      // With days, rate or money paid, a box for the right number.
+      var fixId = 'fix-' + it.id;
+      var fixLabel = h('label', { for: fixId });
+      var fixIn = h('input', { id: fixId, type: 'text', inputmode: 'decimal', maxlength: '9', value: fixes[it.id] || '', oninput: function (e) { fixes[it.id] = e.target.value; } });
+      var fixBox = h('div', { class: 'field fix' }, fixLabel, fixIn);
+      function drawFix() {
+        var c = choices[it.id];
+        fixBox.hidden = ['days', 'rate', 'payment'].indexOf(c) < 0;
+        fixLabel.textContent = c === 'days' ? t('c_fix_days') : c === 'rate' ? t(it.data.unit === 'hour' ? 'c_fix_rate_hour' : it.data.unit === 'month' ? 'c_fix_rate_month' : 'c_fix_rate') : t('c_fix_payment');
+        fixIn.setAttribute('inputmode', c === 'days' ? 'decimal' : 'numeric');
+      }
       opts.forEach(function (o) {
         var id = 'ch-' + it.id + '-' + o;
-        fs.appendChild(h('label', { class: 'choice', for: id }, h('input', { type: 'radio', id: id, name: 'ch-' + it.id, value: o, checked: (choices[it.id] || 'yes') === o, onchange: function () { choices[it.id] = o; } }), h('span', null, o === 'yes' ? t('c_this_right') : t('reason_' + o))));
+        fs.appendChild(h('label', { class: 'choice', for: id }, h('input', { type: 'radio', id: id, name: 'ch-' + it.id, value: o, checked: choices[it.id] === o, onchange: function () { choices[it.id] = o; drawFix(); } }), h('span', null, o === 'yes' ? t('c_this_right') : t('reason_' + o))));
       });
+      fs.appendChild(fixBox);
+      drawFix();
       var nid = 'note-' + it.id;
       var ta = h('textarea', { id: nid, maxlength: '300', rows: '2', oninput: function (e) { notes[it.id] = e.target.value; } });
       ta.value = notes[it.id] || '';
@@ -199,6 +252,8 @@
       err.textContent = '';
       KC.api('/api/confirm/answer', { token: token, browserId: KC.browserId(), payerName: payerName, items: items }).then(function (r) {
         answered = { receiptToken: r.receiptToken, undo: r.undo, until: r.undoUntil || Date.now() + 120000, items: items };
+        try { sessionStorage.setItem('kc_undo', JSON.stringify({ token: token, until: answered.until, answered: answered })); } catch (e) { /* ignore */ }
+        data.status = 'answered';
         draw();
       }, function (e) {
         btn.disabled = false;
@@ -213,7 +268,7 @@
       if (left > 0 && answered.undo) {
         var undoBtn = h('button', { type: 'button', class: 'btn ghost', onclick: function () {
           undoBtn.disabled = true;
-          KC.api('/api/confirm/undo', { token: token, undo: answered.undo }).then(function () { answered = null; clearInterval(undoTimer); data = null; load(); }, function (e) { undoBtn.disabled = false; KC.toast(KC.errText(e)); });
+          KC.api('/api/confirm/undo', { token: token, undo: answered.undo }).then(function () { answered = null; hireDone = false; try { sessionStorage.removeItem('kc_undo'); } catch (e) { /* ignore */ } clearInterval(undoTimer); data = null; load(); }, function (e) { undoBtn.disabled = false; KC.toast(KC.errText(e)); });
         } }, t('undo'));
         var cd = h('span', { class: 'muted small' });
         var tick = function () {
@@ -268,7 +323,7 @@
         h('p', null, t('r_lead', { name: d.worker.name, payer: d.payerName, date: KC.timeText(d.answeredAt) })));
       d.items.forEach(function (it) {
         var c = recordCard(it);
-        c.appendChild(h('p', { class: 'stamp-line' }, answerText(it.answer, it.reason)));
+        c.appendChild(h('p', { class: 'stamp-line' }, answerText(it.answer, it.reason, it.fix)));
         if (it.note) c.appendChild(h('p', { class: 'small' }, t('c_note'), ': ', it.note));
         main.appendChild(c);
       });

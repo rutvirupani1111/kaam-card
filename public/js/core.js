@@ -8,7 +8,7 @@
   C.WORK_TYPES = ['mason', 'helper', 'painter', 'carpenter', 'house_help', 'cook', 'farm', 'loading', 'driver', 'other'];
   C.PAYER_TYPES = ['contractor', 'household', 'shop', 'farm', 'other'];
   C.EMPLOYER_TYPES = ['contractor', 'household', 'shop', 'farm'];
-  C.UNITS = ['day', 'hour', 'job'];
+  C.UNITS = ['day', 'hour', 'job', 'month'];
   C.MAX_RATE = 10000000;      // Rs 1,00,000 in paise
   C.MAX_AMOUNT = 100000000;   // Rs 10,00,000 in paise
   C.MAX_EARNED = 1000000000;  // Rs 1,00,00,000, a sanity cap on days x rate
@@ -57,10 +57,22 @@
 
   // ---------- money (integer paise everywhere) ----------
 
-  // "1,200" or "1200.50" in rupees to paise. NaN when it is not a plain amount.
+  // Devanagari and Gujarati digits to Latin, so "५००" and "૫૦૦" read as 500.
+  C.latinDigits = function (s) {
+    return String(s === undefined || s === null ? '' : s)
+      .replace(/[\u0966-\u096F]/g, function (d) { return String(d.charCodeAt(0) - 0x966); })
+      .replace(/[\u0AE6-\u0AEF]/g, function (d) { return String(d.charCodeAt(0) - 0xAE6); });
+  };
+  // A typed number such as "1.5", "१.५" or "1,5" as a Number. NaN when it is not one.
+  C.toNumber = function (input) {
+    if (typeof input === 'number') return input;
+    var s = C.latinDigits(input).trim().replace(',', '.');
+    return /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+  };
+  // "1,200", "1200.50", "₹500/-" or "५००" in rupees to paise. NaN when it is not a plain amount.
   C.toPaise = function (input) {
     if (typeof input === 'number') return isFinite(input) ? Math.round(input * 100) : NaN;
-    var s = String(input === undefined || input === null ? '' : input).replace(/[,\s\u20b9]/g, '');
+    var s = C.latinDigits(input).replace(/[,\s\u20b9]/g, '').replace(/\/-?$/, '').replace(/^(rs\.?|inr)/i, '');
     if (!/^\d{1,9}(\.\d{1,2})?$/.test(s)) return NaN;
     var parts = s.split('.');
     return Number(parts[0]) * 100 + (parts[1] ? Number((parts[1] + '0').slice(0, 2)) : 0);
@@ -108,6 +120,15 @@
   C.recordCode = function (hash) {
     var h = String(hash || '').slice(0, 8).toUpperCase();
     return h.length === 8 ? h.slice(0, 4) + '-' + h.slice(4) : '';
+  };
+
+  // One phone check for the phone and the server: spaces, dashes and brackets are dropped, then 8 to 15
+  // digits with an optional leading +. Returns the cleaned number, '' when empty, or null when it is not a phone.
+  C.cleanPhone = function (p) {
+    var s = C.latinDigits(p).trim();
+    if (!s) return '';
+    s = s.replace(/[\s().-]/g, '');
+    return /^\+?\d{8,15}$/.test(s) ? s : null;
   };
 
   C.maskPhone = function (p) {
@@ -173,25 +194,52 @@
     else {
       if (!isFinite(qty) || qty <= 0) return fail('qty', 'zero');
       if (Math.abs(qty * 2 - Math.round(qty * 2)) > 1e-9) return fail('qty', 'half_steps');
+      qty = Math.round(qty * 2) / 2;
       if (unit === 'day' && qty > span) return fail('qty', 'more_than_range');
       if (unit === 'hour' && qty > span * 24) return fail('qty', 'more_than_range');
+      if (unit === 'month' && qty > Math.ceil(span / 28)) return fail('qty', 'more_than_range');
     }
     var rate = d.rate;
     if (!isInt(rate) || rate < 0) return fail('rate', 'required');
-    if (unit === 'job' ? rate > C.MAX_AMOUNT : rate > C.MAX_RATE) return fail('rate', 'too_big');
-    if (unit === 'job' && rate < 100) return fail('rate', 'required');
+    if (unit === 'job' || unit === 'month' ? rate > C.MAX_AMOUNT : rate > C.MAX_RATE) return fail('rate', 'too_big');
+    if ((unit === 'job' || unit === 'month') && rate < 100) return fail('rate', 'required');
     var earned = C.earned(unit, qty, rate);
+    // Monthly pay: leave days come off at one thirtieth of the month's pay each.
+    var leave = 0;
+    if (unit === 'month' && d.leave !== undefined && d.leave !== null && d.leave !== '') {
+      leave = Number(d.leave);
+      if (!isInt(leave) || leave < 0) return fail('leave', 'number');
+      if (leave > span) return fail('leave', 'more_than_range');
+      earned -= Math.round(rate * leave / 30);
+      if (earned < 0) return fail('leave', 'more_than_range');
+    }
+    // Overtime on day work: hours in half steps at a rate for an hour.
+    var otHours = 0, otRate = 0;
+    if (unit === 'day' && d.ot_hours !== undefined && d.ot_hours !== null && d.ot_hours !== '' && Number(d.ot_hours) !== 0) {
+      otHours = Number(d.ot_hours);
+      if (!isFinite(otHours) || otHours < 0 || Math.abs(otHours * 2 - Math.round(otHours * 2)) > 1e-9) return fail('ot_hours', 'half_steps');
+      otHours = Math.round(otHours * 2) / 2;
+      if (otHours > span * 16) return fail('ot_hours', 'more_than_range');
+      otRate = d.ot_rate;
+      if (!isInt(otRate) || otRate < 100) return fail('ot_rate', 'required');
+      if (otRate > C.MAX_RATE) return fail('ot_rate', 'too_big');
+      earned += Math.round(otHours * otRate);
+    }
     if (earned > C.MAX_EARNED) return fail('qty', 'too_big');
     var paid = d.paid === undefined || d.paid === null ? 0 : d.paid;
     if (!isInt(paid) || paid < 0) return fail('paid', 'required');
     if (paid > earned) return fail('paid', 'more_than_earned');
     var place = str(d.place, 60);
     if (place === null) return fail('place', 'long');
-    return { ok: true, data: {
+    var out = {
       payer_id: d.payer_id, work_type: wt, work_other: other, date_from: d.date_from, date_to: d.date_to,
       unit: unit, qty: qty, rate: rate, earned: earned, paid: paid,
       method: paid > 0 ? (d.method === 'upi' ? 'upi' : 'cash') : null, place: place, note: note,
-    } };
+    };
+    // Only set when used, so records made before these fields keep the same hash.
+    if (leave) out.leave = leave;
+    if (otHours) { out.ot_hours = otHours; out.ot_rate = otRate; }
+    return { ok: true, data: out };
   };
 
   // ---------- status ----------
@@ -228,10 +276,16 @@
     function row(pid) { return by[pid] || (by[pid] = { earned: 0, paid: 0, due: 0, disputed: 0, unconfirmed: 0, count: 0 }); }
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
-      if (r.status === 'removed') continue;
+      // localOnly: refused by the server and not on it, so it does not count until it is saved.
+      if (r.status === 'removed' || r.localOnly) continue;
       var b = row(r.payerId);
       b.count++;
-      if (r.status === 'disputed') { if (r.kind === 'work') b.disputed += (d.earned || 0) - (d.paid || 0); continue; }
+      // A disputed payment still counts as paid (the payer said it is wrong, not that they paid less).
+      if (r.status === 'disputed') {
+        if (r.kind === 'work') b.disputed += (d.earned || 0) - (d.paid || 0);
+        else b.paid += d.amount || 0;
+        continue;
+      }
       if (r.kind === 'work') { b.earned += d.earned || 0; b.paid += d.paid || 0; }
       else b.paid += d.amount || 0;
       if (r.status === 'self' || r.status === 'waiting') b.unconfirmed++;
@@ -247,13 +301,13 @@
 
   // Days, earned and received for one month (a record belongs to the month it starts in).
   C.monthTotals = function (records, key) {
-    var t = { days: 0, hours: 0, jobs: 0, earned: 0, received: 0, count: 0 };
+    var t = { days: 0, hours: 0, jobs: 0, months: 0, earned: 0, received: 0, count: 0 };
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
-      if (r.status === 'removed' || r.status === 'disputed' || !d.date_from || d.date_from.slice(0, 7) !== key) continue;
+      if (r.status === 'removed' || r.status === 'disputed' || r.localOnly || !d.date_from || d.date_from.slice(0, 7) !== key) continue;
       t.count++;
       if (r.kind === 'work') {
-        if (d.unit === 'day') t.days += d.qty; else if (d.unit === 'hour') t.hours += d.qty; else t.jobs++;
+        if (d.unit === 'day') t.days += d.qty; else if (d.unit === 'hour') t.hours += d.qty; else if (d.unit === 'month') t.months += d.qty; else t.jobs++;
         t.earned += d.earned || 0;
         t.received += d.paid || 0;
       } else t.received += d.amount || 0;
@@ -274,17 +328,18 @@
     return { days: n, records: who };
   };
 
-  // Work for the same payer with overlapping dates.
-  C.findDuplicate = function (records, payerId, from, to, skipId) {
+  // Work in the same unit for the same payer with overlapping dates. Hours on top of a day are not a duplicate.
+  C.findDuplicate = function (records, payerId, from, to, skipId, unit) {
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
       if (r.id === skipId || r.kind !== 'work' || r.status === 'removed' || r.payerId !== payerId) continue;
+      if (unit && d.unit && d.unit !== unit) continue;
       if (C.overlaps(from, to, d.date_from, d.date_to)) return r;
     }
     return null;
   };
 
-  C.DIFF_FIELDS = ['payer_id', 'work_type', 'work_other', 'date_from', 'date_to', 'unit', 'qty', 'rate', 'earned', 'paid', 'method', 'amount', 'pay_kind', 'place', 'note'];
+  C.DIFF_FIELDS = ['payer_id', 'work_type', 'work_other', 'date_from', 'date_to', 'unit', 'qty', 'leave', 'ot_hours', 'ot_rate', 'rate', 'earned', 'paid', 'method', 'amount', 'pay_kind', 'place', 'note'];
   C.diff = function (a, b) {
     var out = [];
     a = a || {}; b = b || {};
@@ -297,17 +352,41 @@
 
   // ---------- crew sheet ----------
 
-  // One person's week from their attendance cells (values 0, 0.5, 1) and payments.
-  C.weekSummary = function (values, payments, dayRate) {
-    var days = 0;
-    for (var i = 0; i < values.length; i++) if (typeof values[i] === 'number') days += values[i];
+  // A crew member's day rate for one week. rates: [{ from: 'YYYY-MM-DD' (a Monday), rate }]. A new rate counts
+  // from the week it was set for, so changing a rate never changes weeks before it.
+  C.rateOn = function (rates, weekStart, fallback) {
+    var best = null;
+    var list = rates || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].from <= weekStart && (!best || list[i].from > best.from)) best = list[i];
+    }
+    if (best) return best.rate;
+    var first = null;
+    for (var j = 0; j < list.length; j++) if (!first || list[j].from < first.from) first = list[j];
+    return first ? first.rate : (fallback || 0);
+  };
+  // Overtime for an hour, when the contractor did not set one: the day rate over 8 hours.
+  C.otRateFor = function (dayRate, otRate) { return otRate > 0 ? otRate : Math.round(dayRate / 8); };
+
+  // One person's week from their attendance cells and payments. cells: numbers (0, 0.5, 1) or
+  // { value, ot } with ot = overtime hours that day.
+  C.weekSummary = function (cells, payments, dayRate, otRate) {
+    var days = 0, ot = 0;
+    for (var i = 0; i < cells.length; i++) {
+      var c = cells[i];
+      if (typeof c === 'number') days += c;
+      else if (c && typeof c.value === 'number') { days += c.value; ot += Number(c.ot) || 0; }
+    }
     var paid = 0;
     for (var j = 0; j < payments.length; j++) if (!payments[j].removed) paid += payments[j].amount;
-    return { days: days, earned: Math.round(days * dayRate), paid: paid };
+    var or = C.otRateFor(dayRate, otRate);
+    return { days: days, otHours: ot, otRate: or, earned: Math.round(days * dayRate) + Math.round(ot * or), paid: paid };
   };
   // Has the sheet changed since this week was shared?
   C.sharedChanged = function (sharedData, summary, dayRate) {
     if (!sharedData) return false;
+    if ((sharedData.ot_hours || 0) !== (summary.otHours || 0)) return true;
+    if (summary.otHours && sharedData.ot_rate !== summary.otRate) return true;
     return sharedData.qty !== summary.days || sharedData.rate !== dayRate || sharedData.paid !== Math.min(summary.paid, summary.earned);
   };
 
@@ -329,25 +408,30 @@
   // Disputed and removed records are left out with no mention. No phone, note or payer id leaves here.
   C.cardSummary = function (person, records, payers, settings, today) {
     var s = C.cardSettings(settings);
-    var start = s.period === 'all' ? '0000-00-00' : C.addDays(today, -364);
-    var t = { daysConfirmed: 0, daysOwn: 0, hours: 0, jobs: 0, earned: 0, dayEarned: 0, dayQty: 0 };
+    var cur = today.slice(0, 7);
+    // The last 12 months start on the 1st of the first month shown, so totals and bars cover the same days.
+    var start = s.period === 'all' ? '0000-00-00' : C.addMonths(cur, -11) + '-01';
+    var t = { daysConfirmed: 0, daysOwn: 0, hours: 0, jobs: 0, monthly: 0, earned: 0, dayEarned: 0, dayQty: 0 };
     var months = {}, per = {}, firstMonth = null;
     for (var i = 0; i < records.length; i++) {
       var r = records[i], d = r.data || {};
       if (r.kind !== 'work' || !d.date_from || d.date_from < start || d.date_from > today) continue;
-      var conf = !!C.CONFIRMED[r.status], own = !!C.OWN[r.status];
+      // A confirmation that looks like the worker's own (r.flagged) counts as added by the worker.
+      var conf = !!C.CONFIRMED[r.status] && !r.flagged, own = !!C.OWN[r.status] || (!!C.CONFIRMED[r.status] && !!r.flagged);
       if (!conf && !(own && s.showSelf)) continue;
+      // "Days are right, money not agreed": the days count, the money does not.
+      var money = r.status === 'days_confirmed' ? 0 : (d.earned || 0);
       var mk = d.date_from.slice(0, 7);
       if (!firstMonth || mk < firstMonth) firstMonth = mk;
       var m = months[mk] || (months[mk] = { conf: 0, own: 0, any: false });
       m.any = true;
       if (d.unit === 'day') {
         if (conf) { t.daysConfirmed += d.qty; m.conf += d.qty; } else { t.daysOwn += d.qty; m.own += d.qty; }
-        t.dayEarned += d.earned || 0;
-        t.dayQty += d.qty;
+        if (money) { t.dayEarned += money; t.dayQty += d.qty; }
       } else if (d.unit === 'hour') t.hours += d.qty;
+      else if (d.unit === 'month') t.monthly += d.qty;
       else t.jobs++;
-      t.earned += d.earned || 0;
+      t.earned += money;
       var p = per[r.payerId] || (per[r.payerId] = { months: {}, how: 'own' });
       p.months[mk] = true;
       if (conf) {
@@ -355,8 +439,9 @@
         if (p.how === 'own' || how === 'crew') p.how = how;
       }
     }
-    var cur = today.slice(0, 7);
-    var from = s.period === 'all' ? (firstMonth && firstMonth < C.addMonths(cur, -23) ? C.addMonths(cur, -23) : (firstMonth || cur)) : C.addMonths(cur, -11);
+    // Bars start at the first month with work, so a new worker's card is not a row of empty months.
+    var oldest = s.period === 'all' ? C.addMonths(cur, -23) : C.addMonths(cur, -11);
+    var from = firstMonth ? (firstMonth < oldest ? oldest : firstMonth) : cur;
     var bars = [];
     for (var k = from; k <= cur; k = C.addMonths(k, 1)) {
       var mm = months[k] || { conf: 0, own: 0 };
@@ -382,6 +467,7 @@
       bars: bars,
       hours: t.hours,
       jobs: t.jobs,
+      monthly: t.monthly,
       showSelf: s.showSelf,
       empty: monthsWorked === 0,
     };

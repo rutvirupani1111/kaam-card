@@ -79,7 +79,7 @@
     s.setAttribute('aria-hidden', 'true');
     s.setAttribute('focusable', 'false');
     var u = document.createElementNS(SVGNS, 'use');
-    u.setAttribute('href', '/img/icons.svg?v=1#' + name);
+    u.setAttribute('href', '/img/icons.svg?v=2#' + name);
     s.appendChild(u);
     return s;
   }
@@ -105,8 +105,19 @@
   function qtyText(unit, qty, forLang) {
     var n = Number(qty) || 0;
     if (unit === 'job') return t('fixed_job', null, forLang);
+    if (unit === 'month') return t('months_pay', { n: n === 1 ? 1 : C.qtyText(n) }, forLang);
+    if (unit !== 'hour' && n === 0.5) return t('half_day', null, forLang);
     return t(unit === 'hour' ? 'hours' : 'days', { n: n === 1 ? 1 : C.qtyText(n) }, forLang);
   }
+  // A name in its own script gets its own lang, so a screen reader reads a Hindi name in a Hindi voice.
+  function nameLang(name) {
+    var s = String(name || '');
+    if (/[\u0A80-\u0AFF]/.test(s)) return 'gu';
+    if (/[\u0900-\u097F]/.test(s)) return lang === 'mr' ? 'mr' : 'hi';
+    if (/[A-Za-z]/.test(s) && lang !== 'en') return 'en';
+    return null;
+  }
+  function nameEl(name, tag, cls) { return h(tag || 'span', { lang: nameLang(name), class: cls || null }, name); }
   function workText(type, other, forLang) {
     if (type === 'other' && other) return other;
     return t('work_' + (type || 'other'), null, forLang);
@@ -122,12 +133,12 @@
     e.extra = body || {};
     return e;
   }
-  function request(method, path, body, token) {
+  function request(method, path, body, token, opts) {
     var headers = { 'x-kaam': '1' };
     if (body) headers['content-type'] = 'application/json';
     if (token) headers.authorization = 'Bearer ' + token;
     var ctrl = window.AbortController ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 25000) : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, (opts && opts.timeout) || 25000) : null;
     return fetch(path, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, credentials: 'omit', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
       .then(function (res) {
         if (timer) clearTimeout(timer);
@@ -142,14 +153,18 @@
         var e = new Error('offline');
         e.offline = true;
         e.code = 'offline';
+        // Stopped by our own timer: the network is there but slow.
+        if (ctrl && ctrl.signal.aborted && navigator.onLine) { e.slow = true; e.code = 'slow_net'; }
         throw e;
       });
   }
-  function api(path, body, token) { return request('POST', path, body || {}, token); }
+  function api(path, body, token, opts) { return request('POST', path, body || {}, token, opts); }
   function apiGet(path, token) { return request('GET', path, null, token); }
   function errText(e) {
     if (!e) return t('err_server');
+    if (e.slow) return t('err_slow_net');
     if (e.offline) return t('err_offline');
+    if (e.code === 'too_many' && e.extra && e.extra.what && has('err_too_many_' + e.extra.what)) return t('err_too_many_' + e.extra.what);
     if (e.status === 429 && e.code === 'slow_down') return t('err_slow_down', { n: Math.max(1, Math.ceil((e.wait || 60) / 60)) });
     if (e.code === 'ask_wait') return t('err_ask_wait', { n: e.extra.hours || 24 });
     if (e.code === 'invalid' && e.field && has('err_field_' + e.field)) return t('err_field_' + e.field);
@@ -269,9 +284,9 @@
     });
   }
 
-  function langRow(onPick) {
+  function langRow(onPick, cls) {
     var names = { hi: 'हिंदी', gu: 'ગુજરાતી', mr: 'मराठी', en: 'English' };
-    var row = h('div', { class: 'langrow', role: 'group', 'aria-label': t('language') });
+    var row = h('div', { class: 'langrow' + (cls ? ' ' + cls : ''), role: 'group', 'aria-label': t('language') });
     ['hi', 'gu', 'mr', 'en'].forEach(function (l) {
       row.appendChild(h('button', { type: 'button', lang: HTML_LANG[l], class: 'langbtn', 'aria-pressed': l === lang ? 'true' : 'false', onclick: function () { onPick(l); } }, names[l]));
     });
@@ -282,7 +297,7 @@
     LANGS: LANGS, HTML_LANG: HTML_LANG, SPEECH_LANG: SPEECH_LANG,
     t: t, has: has, setLang: setLang, lang: function () { return lang; },
     h: h, icon: icon, clear: clear, money: money, dateText: dateText, rangeText: rangeText, monthText: monthText, timeText: timeText,
-    qtyText: qtyText, workText: workText, api: api, apiGet: apiGet, errText: errText, toast: toast,
+    qtyText: qtyText, workText: workText, api: api, apiGet: apiGet, errText: errText, toast: toast, nameEl: nameEl, nameLang: nameLang,
     canSpeak: canSpeak, speak: speak, micButton: micButton, browserId: browserId, qrNode: qrNode, copyText: copyText, langRow: langRow,
   };
 })();

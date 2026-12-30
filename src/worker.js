@@ -4,7 +4,7 @@ export { Limiter } from './limiter.js';
 export { Hasher } from './hasher.js';
 
 // The main module may export only handlers and Durable Object classes, so this stays unexported.
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const MAX_BODY = 256 * 1024;
 
 const API_HEADERS = {
@@ -147,6 +147,7 @@ const ROUTES = [
   ['POST', /^\/api\/recovery\/new$/, toStore('recoveryNew')],
   ['GET', /^\/api\/devices$/, toStore('devices')],
   ['POST', /^\/api\/devices\/remove$/, toStore('devicesRemove')],
+  ['POST', /^\/api\/devices\/signout-others$/, toStore('devicesSignOutOthers')],
   ['POST', /^\/api\/device\/code$/, toStore('deviceCode')],
   ['POST', /^\/api\/device\/link$/, toStore('deviceLink')],
   ['POST', /^\/api\/restore$/, toStore('restore')],
@@ -173,6 +174,7 @@ const ROUTES = [
   ['POST', /^\/api\/demo\/start$/, toStore('demoStart')],
   ['POST', /^\/api\/demo\/leave$/, toStore('demoLeave')],
   ['POST', /^\/api\/demo\/links$/, toStore('demoLinks')],
+  ['POST', /^\/api\/links$/, toStore('links')],
 ];
 
 function errorResponse(err) {

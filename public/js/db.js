@@ -18,9 +18,19 @@
         ob.createIndex('pid', 'pid');
         db.createObjectStore('meta', { keyPath: ['pid', 'key'] });
       };
-      req.onsuccess = function () { resolve(req.result); };
-      req.onerror = function () { reject(req.error); };
-      req.onblocked = function () { reject(new Error('blocked')); };
+      var done = false;
+      // Opening can stall with no answer at all when another tab holds the database open (for example while
+      // the sample is being removed). After 6 seconds the app says so instead of showing a blank page.
+      var timer = setTimeout(function () { if (!done) { done = true; delete dbs[name]; var e = new Error('busy'); e.busy = true; reject(e); } }, 6000);
+      req.onsuccess = function () {
+        var db = req.result;
+        // Another tab needs to change or remove this database: let go of it and reload, so neither tab hangs.
+        db.onversionchange = function () { db.close(); delete dbs[name]; location.reload(); };
+        if (done) { db.close(); return; }
+        done = true; clearTimeout(timer); resolve(db);
+      };
+      req.onerror = function () { if (done) return; done = true; clearTimeout(timer); delete dbs[name]; reject(req.error); };
+      req.onblocked = function () { if (done) return; done = true; clearTimeout(timer); delete dbs[name]; var e = new Error('blocked'); e.busy = true; reject(e); };
     });
     return dbs[name];
   }
@@ -85,8 +95,8 @@
   };
   Db.prototype.destroy = function () {
     var name = this.name;
-    return (dbs[name] || Promise.resolve(null)).then(function (db) {
-      if (db) db.close();
+    return (dbs[name] || Promise.resolve(null)).catch(function () { return null; }).then(function (db) {
+      if (db) { db.onversionchange = null; db.close(); }
       delete dbs[name];
       return new Promise(function (resolve) {
         var r = indexedDB.deleteDatabase(name);
