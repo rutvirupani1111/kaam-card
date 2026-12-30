@@ -44,7 +44,9 @@ h1:focus, h2:focus { outline: none; }
 [hidden] { display: none !important; }
 
 /* buttons */
-.btn { overflow-wrap: normal; word-break: normal; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 48px; padding: .55rem 1rem; border-radius: var(--r); border: 1px solid var(--primary); background: var(--surface); color: var(--primary); font-weight: 600; text-decoration: none; cursor: pointer; text-align: center; }
+/* A long label wraps onto a second line inside the button instead of pushing it past the screen edge.
+   A word only breaks when it cannot fit a line by itself (a long name), so short labels never split. */
+.btn { max-width: 100%; overflow-wrap: anywhere; word-break: normal; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: 48px; padding: .55rem 1rem; border-radius: var(--r); border: 1px solid var(--primary); background: var(--surface); color: var(--primary); font-weight: 600; text-decoration: none; cursor: pointer; text-align: center; }
 .btn.main { background: var(--primary); color: var(--on-primary); min-height: 56px; width: 100%; font-size: 1.05rem; }
 .btn.big { min-height: 64px; font-size: 1.15rem; }
 .btn.ghost { border-color: var(--rule); color: var(--primary); }
@@ -104,6 +106,8 @@ h1:focus, h2:focus { outline: none; }
 .fig { border: 1px solid var(--rule); border-radius: var(--r); padding: .5rem .65rem; background: var(--surface); margin: 0; min-width: 0; }
 .fig-l { font-size: .83rem; color: var(--ink-2); margin: 0; }
 .fig-v { font-size: 1.5rem; font-weight: 700; margin: 0; line-height: 1.25; }
+/* Words in a figure (a name, a place, a note) may break when one word is wider than the box. */
+.fig-v.words { overflow-wrap: anywhere; }
 .fig-s { font-size: .85rem; color: var(--ink-2); }
 dl.figs dd { margin: 0; }
 .total { border-top: 2px solid var(--ink); padding-top: .75rem; }
@@ -148,7 +152,7 @@ body.has-action.has-nav .toast { bottom: 10rem; }
 .qr svg { display: block; width: 100%; height: auto; }
 
 /* stamps: shape and word, never colour alone */
-.stamp { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 700; padding: .15rem .5rem; border-radius: 999px; border: 2px solid currentColor; white-space: nowrap; line-height: 1.3; }
+.stamp { display: inline-flex; align-items: center; gap: .3rem; font-size: .8rem; font-weight: 700; padding: .15rem .5rem; border-radius: 999px; border: 2px solid currentColor; max-width: 100%; line-height: 1.3; }
 .stamp .ic { width: 16px; height: 16px; stroke-width: 2.5; }
 .stamp.st-confirmed, .stamp.st-days_confirmed { color: var(--ok); border-style: double; border-width: 4px; }
 .stamp.st-self { color: var(--ink-2); border-style: dashed; }

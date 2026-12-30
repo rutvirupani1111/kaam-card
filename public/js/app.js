@@ -174,11 +174,45 @@
     S.unlocked = {};
     return selectProfile(p).then(function () { go(next || homeFor(p)); });
   }
+  // A language picked while no profile is open (the busy screen, Get started, opening a record) is kept
+  // here, so the profile that opens next takes it instead of putting its own old language back.
+  var LANG_PICK = 'kc_lang_pick';
+  function pickedLang() {
+    var l = null;
+    try { l = localStorage.getItem(LANG_PICK); } catch (e) { l = null; }
+    return KC.LANGS.indexOf(l) >= 0 ? l : null;
+  }
+  function setPickedLang(l) {
+    try { if (l) localStorage.setItem(LANG_PICK, l); else localStorage.removeItem(LANG_PICK); } catch (e) { /* storage blocked */ }
+  }
+  // The language is part of the person on the server too, so opening the record again with the recovery
+  // code or on a new phone comes back in it. It goes through the outbox like any other change.
+  function saveLang(p, l) {
+    p.lang = l;
+    p.langSaved = l;
+    return saveProfile(p).then(function () { return SYNC.queue(p, 'person.lang', { lang: l }); });
+  }
+  function pickLang(l) {
+    KC.setLang(l);
+    if (!S.prof) { setPickedLang(l); return Promise.resolve(); }
+    setPickedLang(null);
+    return saveLang(S.prof, l);
+  }
   function selectProfile(p) {
     S.prof = p;
     localStorage.setItem('kc_last_' + (S.demo ? 'demo' : 'main'), p.id);
-    if (p.lang && p.lang !== KC.lang()) KC.setLang(p.lang);
-    return loadData();
+    var picked = pickedLang();
+    var saved = Promise.resolve();
+    if (picked) {
+      setPickedLang(null);
+      if (picked !== KC.lang()) KC.setLang(picked);
+      if (p.lang !== picked) saved = saveLang(p, picked);
+    } else {
+      if (p.lang && p.lang !== KC.lang()) KC.setLang(p.lang);
+      // A profile from before the language was kept on the server sends its language once.
+      if (p.lang && !p.langSaved && p.person && p.person.lang && p.person.lang !== p.lang) saved = saveLang(p, p.lang);
+    }
+    return saved.then(loadData);
   }
   function queue(type, data, extra) { return SYNC.queue(S.prof, type, data, extra); }
 
@@ -432,8 +466,7 @@
   function langSheet() {
     openSheet(t('language'), function (body, close) {
       body.appendChild(KC.langRow(function (l) {
-        KC.setLang(l);
-        if (S.prof) { S.prof.lang = l; saveProfile(S.prof); }
+        pickLang(l);
         close();
         shell();
         route();
@@ -583,7 +616,8 @@
     if (o.step === 'lang') {
       return { title: t('onb_title'), back: back, body: [
         h('p', { class: 'lead' }, t('onb_lang')),
-        KC.langRow(function (l) { KC.setLang(l); o.lang = l; o.step = o.kind === 'employer' ? 'details' : 'kind'; onbSave(); shell(); route(); }, 'big'),
+        // Adding a second person leaves the open profile's language alone; with none open the pick is kept.
+        KC.langRow(function (l) { KC.setLang(l); if (!S.prof) setPickedLang(l); o.lang = l; o.step = o.kind === 'employer' ? 'details' : 'kind'; onbSave(); shell(); route(); }, 'big'),
         h('p', { class: 'small muted' }, t('onb_lang_later')),
         h('p', null, h('a', { href: '#/restore' }, t('onb_have_record'))),
       ] };
@@ -652,7 +686,7 @@
         Promise.all([KC.api('/api/account', body2), newPinHash(S.onbPin)]).then(function (res) {
           var r = res[0];
           var prof = {
-            id: r.person.id, kind: r.person.kind, name: r.person.name, lang: KC.lang(), token: r.token, deviceId: r.deviceId,
+            id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), langSaved: r.person.lang, token: r.token, deviceId: r.deviceId,
             pinHash: res[1].pinHash, pinSalt: res[1].pinSalt, recovery: r.recoveryCode, recoveryPending: true, recoveryAt: r.person.recoveryChangedAt || null,
             settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now(), offerInstall: true,
           };
@@ -882,7 +916,8 @@
     // Both actions in one row, so the fixed bar takes less of a small screen.
     return { title: t('nav_home'), nav: 'worker', body: body, main: h('div', { class: 'actrow' }, linkBtn(t('add_work'), '#/add', 'main', 'plus'), linkBtn(t('add_payment'), '#/pay', 'ghost', 'rupee')) };
   }
-  function figure(label, value) { return h('div', { class: 'fig' }, h('dt', { class: 'fig-l' }, label), h('dd', { class: 'fig-v num' }, value)); }
+  // words: the value is a name, place or note, not an amount or a count.
+  function figure(label, value, words) { return h('div', { class: 'fig' }, h('dt', { class: 'fig-l' }, label), h('dd', { class: words ? 'fig-v words' : 'fig-v num' }, value)); }
 
   // ---------- add work ----------
   function recentPayers() {
@@ -1276,10 +1311,10 @@
   function detailRows(r) {
     var d = r.data;
     var rows = [];
-    var add = function (label, val) { rows.push(figure(label, val)); };
-    if (S.prof.kind === 'worker') add(r.kind === 'payment' ? t('who_paid') : t('work_for'), payerName(r.payerId)); else add(t('person'), r.workerName || '');
+    var add = function (label, val, words) { rows.push(figure(label, val, words)); };
+    if (S.prof.kind === 'worker') add(r.kind === 'payment' ? t('who_paid') : t('work_for'), payerName(r.payerId), true); else add(t('person'), r.workerName || '', true);
     if (r.kind === 'work') {
-      add(t('work'), KC.workText(d.work_type, d.work_other));
+      add(t('work'), KC.workText(d.work_type, d.work_other), true);
       add(t('dates'), KC.rangeText(d.date_from, d.date_to));
       add(t('how_long'), KC.qtyText(d.unit, d.qty));
       if (d.unit !== 'job') add(t(d.unit === 'hour' ? 'rate_hour' : d.unit === 'month' ? 'rate_month' : 'rate_day'), KC.money(d.rate));
@@ -1288,14 +1323,14 @@
       add(t('earned'), KC.money(d.earned));
       add(t('received'), KC.money(d.paid) + (d.paid ? ' (' + t('method_' + (d.method || 'cash')) + ')' : ''));
       add(t('due'), KC.money(Math.max(0, d.earned - d.paid)));
-      if (d.place) add(t('place'), d.place);
+      if (d.place) add(t('place'), d.place, true);
     } else {
       add(t('date'), KC.dateText(d.date_from));
       add(t('amount'), KC.money(d.amount));
       add(t('payment_kind'), t('pk_' + d.pay_kind));
       add(t('paid_how'), t('method_' + d.method));
     }
-    if (d.note) add(t('note'), d.note);
+    if (d.note) add(t('note'), d.note, true);
     return h('dl', { class: 'figs details' }, rows);
   }
   function meaning(r) {
@@ -1744,7 +1779,7 @@
   function scrMore() {
     var p = S.prof;
     var body = [];
-    body.push(h('section', { class: 'box' }, h('h2', null, t('language')), KC.langRow(function (l) { KC.setLang(l); p.lang = l; saveProfile(p).then(function () { shell(); route(); }); })));
+    body.push(h('section', { class: 'box' }, h('h2', null, t('language')), KC.langRow(function (l) { pickLang(l).then(function () { shell(); route(); }); })));
     var lockMode = (p.settings && p.settings.lockMode) || '5min';
     body.push(h('section', { class: 'box' }, h('h2', null, t('pin')),
       group(t('lock_mode'), radios('lock', [{ value: 'always', label: t('lock_always') }, { value: '5min', label: t('lock_5min') }], lockMode, function (v) { p.settings = p.settings || {}; p.settings.lockMode = v; saveProfile(p); })),
@@ -1897,7 +1932,7 @@
       err.textContent = '';
       KC.api('/api/device/link', code ? { code: code, pin: pin } : { shortCode: f.short, pin: pin }).then(function (r) {
         return newPinHash(pin).then(function (hp) {
-          var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: null, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
+          var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), langSaved: r.person.lang, token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: null, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
           S.unlocked[prof.id] = true;
           return saveProfile(prof).then(function () { return selectProfile(findProfile(prof.id)); });
         });
@@ -1919,7 +1954,7 @@
     function okCode() { if (C.latinDigits(f.code).replace(/[^A-Za-z0-9]/g, '').length !== 16) { setErr('f-rcode', t('err_recovery_format')); return false; } setErr('f-rcode', ''); f.code = C.latinDigits(f.code); return true; }
     function finishProfile(r, pin) {
       return newPinHash(pin).then(function (hp) {
-        var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: r.recoveryCode, recoveryPending: true, recoveryAt: r.person.recoveryChangedAt || null, otherPhones: r.otherPhones || 0, offerInstall: true, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
+        var prof = { id: r.person.id, kind: r.person.kind, name: r.person.name, lang: r.person.lang || KC.lang(), langSaved: r.person.lang, token: r.token, deviceId: r.deviceId, pinHash: hp.pinHash, pinSalt: hp.pinSalt, recovery: r.recoveryCode, recoveryPending: true, recoveryAt: r.person.recoveryChangedAt || null, otherPhones: r.otherPhones || 0, offerInstall: true, settings: { lockMode: '5min' }, person: r.person, pinChangedAt: r.person.pinChangedAt, createdAt: Date.now() };
         S.unlocked[prof.id] = true;
         var old = findProfile(prof.id);
         return (old ? S.db.dropProfile(old.id) : Promise.resolve()).then(function () { return saveProfile(prof); }).then(function () { return selectProfile(findProfile(prof.id)); });
@@ -2488,7 +2523,7 @@
         var now = Date.now();
         var list = ['worker', 'contractor', 'household'].map(function (k, i) {
           var p = r.people[k];
-          return { id: p.id, kind: p.kind, name: p.name, lang: KC.lang(), token: r.tokens[k], deviceId: r.deviceIds[k], pinHash: null, settings: { lockMode: '5min' }, person: p, createdAt: now + i, demo: true };
+          return { id: p.id, kind: p.kind, name: p.name, lang: p.lang || KC.lang(), langSaved: p.lang, token: r.tokens[k], deviceId: r.deviceIds[k], pinHash: null, settings: { lockMode: '5min' }, person: p, createdAt: now + i, demo: true };
         });
         return db.putMany('profiles', list).then(function () { localStorage.setItem('kc_last_demo', list[0].id); location.replace('/app#/home'); location.reload(); });
       }, function (e) {
@@ -2513,7 +2548,9 @@
     var finish = function () {
       localStorage.removeItem('kc_demo');
       localStorage.removeItem('kc_last_demo');
-      S.db.destroy().then(function () { location.replace('/app#/'); location.reload(); });
+      // The address changes without a hashchange: a route now would open the sample store again before
+      // the reload and leave it behind empty.
+      S.db.destroy().then(function () { history.replaceState(null, '', '/app#/'); location.reload(); });
     };
     if (tok && navigator.onLine) KC.api('/api/demo/leave', {}, tok).then(finish, finish); else finish();
   }
@@ -2562,7 +2599,7 @@
   // words if it still fails.
   function storageFailed(e) {
     var key = e && e.busy ? 'err_storage_busy' : e && e.storageSlow ? 'err_storage_slow' : 'err_storage';
-    render({ body: h('div', { class: 'state' },
+    render({ body: h('div', { class: 'state stack' },
       h('p', { class: 'err', role: 'alert' }, t(key)),
       btn(t('try_again'), function (ev) {
         ev.currentTarget.disabled = true;

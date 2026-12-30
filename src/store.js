@@ -667,6 +667,16 @@ function answerFlagged(a) { return !!(a && a.by_side === 'payer' && String(a.sig
 function tooMany(what, message) { return err(400, 'too_many', message, { what }); }
 
 const OPS = {
+  // The language the person picked in the app, so a restore or a new phone opens in it.
+  'person.lang'(a, d) {
+    const lang = U.oneOf(d.lang, 'lang', U.LANGS);
+    if (lang !== a.me.lang) {
+      this.run('update people set lang = ? where id = ?', lang, a.me.id);
+      this.touch([a.me.id], 'person', a.me.id, a.me.space);
+    }
+    return { lang };
+  },
+
   'payer.save'(a, d) {
     needSide(a, 'worker');
     const id = cleanId(d.id, 'p');

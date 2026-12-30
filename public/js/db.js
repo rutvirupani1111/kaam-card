@@ -7,11 +7,14 @@
   // first open (a cold phone creating the store while the app's files download) can still finish, and the
   // next wait gets the store at once instead of starting a new open behind the old one.
   var conns = {};
+  // Stores this page deleted. A late read (a sync timer, a route) must not make an empty one again.
+  var deleted = {};
 
   function connect(name) {
     if (conns[name]) return conns[name];
     var state = { blocked: false, done: false, db: null };
     var p = new Promise(function (resolve, reject) {
+      if (deleted[name]) { state.done = true; reject(new Error('deleted')); return; }
       if (!window.indexedDB) { state.done = true; reject(new Error('no indexeddb')); return; }
       var req;
       try { req = indexedDB.open(name, 1); } catch (e) { state.done = true; reject(e); return; }
@@ -119,6 +122,7 @@
     var name = this.name;
     var c = conns[name];
     delete conns[name];
+    deleted[name] = true;
     // This tab lets go of its own copy first, so the delete does not wait for it. An open still waiting
     // is let go of when it lands; the delete runs after it either way.
     var mine = !c ? Promise.resolve(null) : Promise.race([c.catch(function () { return null; }), new Promise(function (r) { setTimeout(function () { r(null); }, api.wait); })]);
