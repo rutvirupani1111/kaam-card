@@ -83,7 +83,7 @@ window.KC_APP = {
   links_stopped: ['{name} asked not to get more links.', '{name} ने कहा है कि उन्हें और लिंक न भेजें।', '{name} એ વધુ લિંક ન મોકલવા કહ્યું છે.', '{name} यांनी आणखी लिंक पाठवू नका असे सांगितले आहे.'],
 
   warn_title: ['Check this first', 'पहले यह देख लें', 'પહેલાં આ જુઓ', 'आधी हे पाहा'],
-  warn_dup: ['You already added work for {name} on {date}. Add this too?', 'आपने {date} को {name} का काम पहले ही जोड़ा है। यह भी जोड़ें?', 'તમે {date} એ {name} નું કામ પહેલેથી ઉમેર્યું છે. આ પણ ઉમેરવું છે?', 'तुम्ही {date} रोजी {name} यांचे काम आधीच जोडले आहे. हेही जोडायचे?'],
+  warn_dup: ['You already added work for {name} on {date}. Add this too?', 'आपने {date} को {name} का काम पहले ही जोड़ा है। यह भी जोड़ें?', 'તમે {date} એ {name}નું કામ પહેલેથી ઉમેર્યું છે. આ પણ ઉમેરવું છે?', 'तुम्ही {date} रोजी {name} यांचे काम आधीच जोडले आहे. हेही जोडायचे?'],
   warn_busy: ['You already have {days} on {date} with {name}. Add this too?', 'आपका {date} को {name} के साथ पहले से {days} का काम लिखा है। यह भी जोड़ें?', 'તમારું {date} એ {name} સાથે પહેલેથી {days}નું કામ લખેલું છે. આ પણ ઉમેરવું છે?', 'तुमचे {date} रोजी {name} यांच्याकडे आधीच {days} काम लिहिले आहे. हेही जोडायचे?'],
   add_anyway: ['Add anyway', 'फिर भी जोड़ें', 'છતાં ઉમેરો', 'तरीही जोडा'],
   open_other: ['Open the other one', 'दूसरा वाला खोलें', 'બીજું ખોલો', 'दुसरे उघडा'],
@@ -151,7 +151,7 @@ window.KC_APP = {
   days_worked: ['Days worked', 'काम के दिन', 'કામના દિવસ', 'कामाचे दिवस'],
   home_waiting_one: ['{n} record is waiting for the payer to confirm', '{n} रिकॉर्ड मालिक के पक्का करने का इंतज़ार कर रहा है', '{n} રેકોર્ડ માલિક પાકું કરે તેની રાહ જુએ છે', '{n} रेकॉर्ड मालकाने पक्के करण्याची वाट पाहत आहे'],
   home_waiting_many: ['{n} records are waiting for the payer to confirm', '{n} रिकॉर्ड मालिक के पक्का करने का इंतज़ार कर रहे हैं', '{n} રેકોર્ડ માલિક પાકા કરે તેની રાહ જુએ છે', '{n} रेकॉर्ड मालकाने पक्के करण्याची वाट पाहत आहेत'],
-  home_needs: ['{name} added {what} of work. Check it.', '{name} ने {what} का काम जोड़ा है। इसे जाँचें।', '{name} એ {what} નું કામ ઉમેર્યું છે. તપાસો.', '{name} यांनी {what} काम जोडले आहे. तपासा.'],
+  home_needs: ['{name} added {what} of work. Check it.', '{name} ने {what} का काम जोड़ा है। इसे जाँचें।', '{name} એ {what}નું કામ ઉમેર્યું છે. તપાસો.', '{name} यांनी {what} काम जोडले आहे. तपासा.'],
   home_needs_changed: ['{name} changed this week. Check it.', '{name} ने यह हफ़्ता बदला है। इसे जाँचें।', '{name} એ આ અઠવાડિયું બદલ્યું છે. તપાસો.', '{name} यांनी हा आठवडा बदलला आहे. तपासा.'],
   home_conflict_one: ['{n} record was changed on two phones. Choose which to keep.', '{n} रिकॉर्ड दो फ़ोन पर बदला गया। चुनें कौन सा रखना है।', '{n} રેકોર્ડ બે ફોન પર બદલાયો. કયો રાખવો તે પસંદ કરો.', '{n} रेकॉर्ड दोन फोनवर बदलला. कोणता ठेवायचा ते निवडा.'],
   home_conflict_many: ['{n} records were changed on two phones. Choose which to keep.', '{n} रिकॉर्ड दो फ़ोन पर बदले गए। चुनें कौन सा रखना है।', '{n} રેકોર્ડ બે ફોન પર બદલાયા. કયો રાખવો તે પસંદ કરો.', '{n} रेकॉर्ड दोन फोनवर बदलले. कोणते ठेवायचे ते निवडा.'],

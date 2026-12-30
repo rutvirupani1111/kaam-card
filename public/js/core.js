@@ -421,7 +421,11 @@
       if (!conf && !(own && s.showSelf)) continue;
       // "Days are right, money not agreed": the days count, the money does not.
       var money = r.status === 'days_confirmed' ? 0 : (d.earned || 0);
-      var mk = d.date_from.slice(0, 7);
+      // A record counts in the month that holds most of its dates, so a week from 30 Nov to 6 Dec counts in December.
+      var mid = d.date_from;
+      if (d.date_to && d.date_to > d.date_from) mid = C.addDays(d.date_from, Math.floor(C.daysBetween(d.date_from, d.date_to) / 2));
+      if (mid > today) mid = today;
+      var mk = mid.slice(0, 7);
       if (!firstMonth || mk < firstMonth) firstMonth = mk;
       var m = months[mk] || (months[mk] = { conf: 0, own: 0, any: false });
       m.any = true;

@@ -117,7 +117,7 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] { border: 2px solid va
 .choices { border: 1px solid var(--edge); border-radius: var(--r); padding: .75rem; margin: .75rem 0 0; }
 .choices legend { font-weight: 600; padding: 0 .3rem; }
 .choice { display: flex; align-items: center; gap: .6rem; min-height: 48px; cursor: pointer; }
-.choice input { width: 22px; height: 22px; accent-color: var(--primary); }
+.choice input { width: 22px; height: 22px; accent-color: var(--primary); flex-shrink: 0; }
 .note { background: var(--surface); border-left: 4px solid var(--primary); padding: .6rem .8rem; border-radius: var(--r); display: flex; gap: .5rem; align-items: flex-start; }
 .note.ok { border-color: var(--ok); background: var(--ok-bg); }
 .note.bad { border-color: var(--bad); background: var(--bad-bg); }
@@ -175,6 +175,7 @@ body.has-action.has-nav .toast { bottom: 10rem; }
 .bar-m { font-size: .62rem; color: var(--ink-2); height: 1.4rem; white-space: nowrap; }
 .legend { font-size: .85rem; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; margin-top: .5rem; }
 .lkey { display: inline-block; width: 14px; height: 14px; vertical-align: middle; }
+.litem { display: inline-flex; align-items: center; gap: .35rem; }
 .key-conf { background: var(--ink); }
 .key-own { border: 2px dashed var(--ink); }
 .ruled { list-style: none; padding: 0; margin: 0 0 1rem; }

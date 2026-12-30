@@ -58,8 +58,8 @@
         h('h2', null, t('card_by_month')),
         bars(s.bars),
         h('p', { class: 'legend' },
-          h('span', { class: 'lkey key-conf', 'aria-hidden': 'true' }), t('card_key_conf'), ' ',
-          s.showSelf ? [h('span', { class: 'lkey key-own', 'aria-hidden': 'true' }), t('card_key_own')] : null)));
+          h('span', { class: 'litem' }, h('span', { class: 'lkey key-conf', 'aria-hidden': 'true' }), t('card_key_conf')),
+          s.showSelf ? h('span', { class: 'litem' }, h('span', { class: 'lkey key-own', 'aria-hidden': 'true' }), t('card_key_own')) : null)));
       if (s.payers && s.payers.length) {
         var ul = h('ul', { class: 'ruled' });
         s.payers.forEach(function (p) {
